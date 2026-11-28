@@ -659,6 +659,10 @@ table.rep.roster td.cert-warn{background:#fef3c7;}
 .ore-riga select.we-sel{min-width:104px;max-width:132px;}
 .ore-riga select.we-sel.forf{min-width:120px;max-width:150px;}
 .ore-riga input.txt{width:56px;text-align:right;padding:4px 6px;}
+.ore-mezz{display:inline-flex;align-items:center;gap:2px;}
+.ore-mezz input.txt{width:48px;}
+.iconbtn.mezz{width:24px;height:26px;min-width:24px;padding:0;font-size:15px;font-weight:700;line-height:1;color:var(--muted);}
+.iconbtn.mezz:hover{color:var(--accent-ink);background:var(--surface-2);}
 .ore-pie{display:flex;align-items:center;gap:7px;}
 .ore-somma{font-size:11px;color:var(--muted);font-weight:600;}
 .ore-tab tfoot td{background:var(--surface-2);font-weight:700;}
@@ -1122,6 +1126,25 @@ const AUTOEXP_KEY = 'palestra_turni_last_autoexport';
 /* Esportazione automatica su file all'avvio (opzionale).
    Il browser gestisce il download come un normale salvataggio: il file finisce
    nella cartella Download e la prima volta puo' chiedere conferma. */
+/* lo stesso, per un file di testo: serve al CSV delle tessere FASI */
+function downloadTesto(testo, filename, tipo) {
+  try {
+    const blob = new Blob([testo], {
+      type: tipo || 'text/csv;charset=utf-8'
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
 function downloadJson(obj, filename) {
   try {
     const blob = new Blob([JSON.stringify(obj, null, 2)], {
@@ -1208,7 +1231,7 @@ function pushBackup(dataObj) {
 }
 /* numero di versione: compare accanto al titolo, serve a capire al volo se il
    file aperto e' quello aggiornato */
-const VERSIONE = 'v3.3';
+const VERSIONE = 'v3.9';
 const DEVICE_NAME_KEY = 'palestra_turni_device_name';
 const ME_KEY = 'palestra_turni_me'; // collaboratore di questo dispositivo, per la vista "i miei turni"
 const SOLOMIE_KEY = 'palestra_turni_solo_mie'; // interruttore fra i propri turni e tutti
@@ -3250,6 +3273,103 @@ function allineaTariffeGruppo(list) {
 }
 /* Voci del foglio ore: i corsi non si elencano uno per uno, si raggruppano.
    Ogni voce punta a un'attivita' vera (la prima del gruppo) per la tariffa. */
+/* ---- campo numerico all'italiana ----
+   I campi <input type="number"> buttano via la virgola: scrivendo «1,5» ci
+   finiva dentro «15», cioè quindici ore invece di un'ora e mezza. Questo campo
+   accetta la virgola e il punto, tiene quello che stai scrivendo finché scrivi
+   (così «1,» non diventa subito 1) e consegna sempre un numero vero.
+   Si usa al posto di <input type="number"> in tutti i campi di soldi e di ore. */
+function numeroIt(v) {
+  if (v == null || v === '') return '';
+  const n = Number(v);
+  if (!isFinite(n)) return String(v);
+  return String(n).replace('.', ',');
+}
+function leggiNumero(testo) {
+  const t = String(testo == null ? '' : testo).trim().replace(/\s/g, '').replace(',', '.');
+  if (t === '') return null;
+  const n = parseFloat(t);
+  return isFinite(n) ? n : null;
+}
+function CampoNum({
+  value,
+  onNum,
+  vuoto,
+  min,
+  max,
+  passo,
+  className,
+  style,
+  placeholder,
+  title,
+  disabled,
+  id
+}) {
+  const [scritto, setScritto] = React.useState(null);
+  const mostra = scritto != null ? scritto : numeroIt(value);
+  const limita = n => {
+    let x = n;
+    if (min != null && x < min) x = min;
+    if (max != null && x > max) x = max;
+    return x;
+  };
+  const scrivi = testo => {
+    setScritto(testo);
+    /* mentre scrive gli lasciamo «1,» e «1,5» senza correggerlo: mandiamo
+       fuori il numero solo quando c'è davvero */
+    if (testo.trim() === '') {
+      if (vuoto) onNum(null);
+      return;
+    }
+    const n = leggiNumero(testo);
+    if (n != null) onNum(limita(n));
+  };
+  const chiudi = () => {
+    setScritto(null);
+    const n = leggiNumero(mostra);
+    if (n == null) {
+      if (vuoto) onNum(null);else onNum(limita(Number(value) || 0));
+      return;
+    }
+    onNum(limita(n));
+  };
+  const passoSu = su => {
+    const p = passo || 0.5;
+    const n = limita(Math.round(((Number(value) || 0) + (su ? p : -p)) * 100) / 100);
+    setScritto(null);
+    onNum(n);
+  };
+  return React.createElement('input', {
+    id,
+    className,
+    style,
+    type: 'text',
+    inputMode: 'decimal',
+    autoComplete: 'off',
+    placeholder,
+    title,
+    disabled,
+    value: mostra,
+    onChange: e => scrivi(e.target.value),
+    onFocus: e => {
+      try {
+        e.target.select();
+      } catch (err) {}
+    },
+    onBlur: chiudi,
+    onKeyDown: e => {
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        passoSu(true);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        passoSu(false);
+      } else if (e.key === 'Enter') {
+        e.target.blur();
+      }
+    }
+  });
+}
 function vociOre(activities, settings) {
   const att = Array.isArray(activities) ? activities : [];
   const out = [];
@@ -5190,6 +5310,30 @@ function App() {
       };
     }
   };
+  /* Cancellare per davvero: serve per ripulire dopo le prove sul campo.
+     Una riga cancellata non torna piu', quindi la pagina chiede conferma. */
+  const cancellaRiga = async (tabella, id) => {
+    const c = clientRef.current;
+    if (!c || !session) return {
+      ok: false,
+      perche: 'Serve il collegamento al cloud.'
+    };
+    try {
+      const r = await c.from(tabella).delete().eq('id', id);
+      if (r && r.error) throw r.error;
+      return {
+        ok: true
+      };
+    } catch (e) {
+      return {
+        ok: false,
+        perche: e && e.message ? e.message : String(e)
+      };
+    }
+  };
+  const cancellaPreiscrizione = id => cancellaRiga('preiscrizioni', id);
+  const cancellaPrenotazione = id => cancellaRiga('prenotazioni', id);
+  const cancellaRichiesta = id => cancellaRiga('richieste_sito', id);
   const contaNuovePre = async () => {
     const c = clientRef.current;
     if (!c || !session) {
@@ -5707,16 +5851,40 @@ function App() {
     }
     return {};
   };
+  /* Uscire dal cloud riguarda SOLO questo dispositivo: 'local' tocca la
+     sessione salvata qui e lascia collegati gli altri. Senza 'local' la
+     libreria cancella la sessione dell'account dappertutto, e con un account
+     solo per tutta la palestra basterebbe un clic per scollegare tutti. */
   const cloudLogout = async () => {
     const c = clientRef.current;
     if (c) {
       try {
-        await c.auth.signOut();
-      } catch (e) {}
+        await c.auth.signOut({ scope: 'local' });
+      } catch (e) {
+        try { await c.auth.signOut(); } catch (e2) {}
+      }
     }
     setSession(null);
     setCloudActive(false);
     setCloudStatus(cloudCfg ? 'connecting' : 'off');
+  };
+  /* Questo invece butta fuori tutti i dispositivi: serve se si perde un
+     telefono o un computer. Sta solo nell'area privata. */
+  const cloudLogoutTutti = async () => {
+    const c = clientRef.current;
+    if (!c) return { error: 'Non sei collegato.' };
+    try {
+      const { error } = await c.auth.signOut({ scope: 'global' });
+      if (error) throw error;
+    } catch (e) {
+      const m = String((e && e.message) || e);
+      setCloudErr(m);
+      return { error: m };
+    }
+    setSession(null);
+    setCloudActive(false);
+    setCloudStatus(cloudCfg ? 'connecting' : 'off');
+    return {};
   };
   const cloudRefresh = async () => {
     const c = clientRef.current;
@@ -8639,6 +8807,8 @@ function App() {
     leggi: leggiPrenotazioni,
     aggiorna: aggiornaPrenotazione,
     crea: creaPrenotazione,
+    cancella: cancellaPrenotazione,
+    cancellaRichiesta: cancellaRichiesta,
     leggiPostiLiberi: leggiPostiLiberi,
     segnaProva: provaNelCorso,
     leggiRichieste: leggiRichieste,
@@ -8653,6 +8823,7 @@ function App() {
     cloudUid: session ? session.user.id : '',
     leggi: leggiPreiscrizioni,
     aggiorna: aggiornaPreiscrizione,
+    cancella: cancellaPreiscrizione,
     onCambio: contaNuovePre
   }), page === 'eventi' && /*#__PURE__*/React.createElement(EventsPanel, {
     nomeSede: (sedi.find(x => x.id === sedeId) || {}).nome || '',
@@ -9179,9 +9350,19 @@ function App() {
     onSaveConfig: cloudSaveConfig,
     onLogin: cloudLogin,
     onLogout: cloudLogout,
+    onLogoutAll: cloudLogoutTutti,
     onRefresh: cloudRefresh,
     onRemoveConfig: cloudRemoveConfig,
     deviceName: deviceName,
+    statoDisp: !mioDisp ? 'Non \u00e8 ancora registrato nel menu Accessi.' : mioDisp.stato === 'attesa' ? 'In attesa di approvazione dal computer admin.' : (() => {
+      const p = [];
+      if (mioDisp.admin) p.push('area privata');
+      if (mioDisp.accessi) p.push('accessi');
+      if (mioDisp.corsi) p.push('corsi');
+      if (mioDisp.adulti) p.push('corsi adulti');
+      if (mioDisp.pagamenti) p.push('pagamenti');
+      return 'Approvato' + (p.length ? ', pu\u00f2 aprire: ' + p.join(', ') : ', senza permessi in pi\u00f9');
+    })(),
     others: others,
     collabs: (contenitore.comuni || {}).collaborators || [],
     sedi: sedi,
@@ -9269,15 +9450,15 @@ function CollaboratorsModal({
         } : x);
       });
     }
-  }), /*#__PURE__*/React.createElement("input", {
+  }), /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt rate",
-    type: "number",
-    min: "0",
-    step: "10",
+    min: 0,
+    passo: 10,
+    vuoto: true,
     placeholder: "—",
     value: c.manualMonthly != null ? c.manualMonthly : '',
-    onChange: e => {
-      const v = e.target.value === '' ? null : parseFloat(e.target.value) || 0;
+    onNum: n => {
+      const v = n;
       upd(nd => {
         nd.collaborators = nd.collaborators.map(x => x.id === c.id ? {
           ...x,
@@ -9288,16 +9469,16 @@ function CollaboratorsModal({
   }), /*#__PURE__*/React.createElement("span", {
     className: "tiny muted",
     title: "Rimborso spese viaggio: si aggiunge per ogni giornata lavorata in questa sede"
-  }, "viaggio"), /*#__PURE__*/React.createElement("input", {
+  }, "viaggio"), /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt rate",
-    type: "number",
-    min: "0",
-    step: "1",
+    min: 0,
+    passo: 1,
+    vuoto: true,
     placeholder: "\u2014",
     title: "Euro per ogni giornata che fa in questa sede. Vuoto = nessun rimborso.",
     value: c.viaggio != null && c.viaggio !== '' ? c.viaggio : '',
-    onChange: e => {
-      const v = e.target.value === '' ? null : parseFloat(e.target.value) || 0;
+    onNum: n => {
+      const v = n;
       upd(nd => {
         nd.collaborators = nd.collaborators.map(x => x.id === c.id ? {
           ...x,
@@ -9530,13 +9711,12 @@ function ActivitiesModal({
     className: "tiny muted"
   }, sx.nome), /*#__PURE__*/React.createElement("span", {
     className: "tar-in"
-  }, /*#__PURE__*/React.createElement("input", {
+  }, /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt rate",
-    type: "number",
-    min: "0",
-    step: "0.5",
+    min: 0,
+    passo: 0.5,
     value: tariffaDiSede(Array.isArray(ids) ? ids[0] : ids, sx.id),
-    onChange: e => setTariffaDiSede(ids, sx.id, parseFloat(e.target.value) || 0)
+    onNum: n => setTariffaDiSede(ids, sx.id, n || 0)
   }), /*#__PURE__*/React.createElement("span", {
     className: "tiny muted"
   }, "€/h"))))) : /*#__PURE__*/React.createElement("div", {
@@ -9545,13 +9725,16 @@ function ActivitiesModal({
       alignItems: 'center',
       gap: 5
     }
-  }, /*#__PURE__*/React.createElement("input", {
+  }, /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt rate",
-    type: "number",
-    min: "0",
-    step: "0.5",
+    min: 0,
+    passo: 0.5,
     value: valore,
-    onChange: cambia
+    onNum: n => cambia({
+      target: {
+        value: n == null ? '' : String(n)
+      }
+    })
   }), /*#__PURE__*/React.createElement("span", {
     className: "tiny muted"
   }, "€/h"));
@@ -9652,14 +9835,14 @@ function ActivitiesModal({
     key: c.id
   }, /*#__PURE__*/React.createElement("span", {
     className: "ov-name"
-  }, c.name), /*#__PURE__*/React.createElement("input", {
+  }, c.name), /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt rate",
-    type: "number",
-    min: "0",
-    step: "0.5",
+    min: 0,
+    passo: 0.5,
+    vuoto: true,
     placeholder: String(groupRateOf(g)),
     value: groupOverrideOf(g, c.id) != null ? groupOverrideOf(g, c.id) : '',
-    onChange: e => setGroupOverride(g, c.id, e.target.value)
+    onNum: n => setGroupOverride(g, c.id, n == null ? '' : n)
   }), /*#__PURE__*/React.createElement("span", {
     className: "tiny muted"
   }, "€/h"))))), seen[g].map(a => {
@@ -9761,14 +9944,14 @@ function ActivitiesModal({
       key: c.id
     }, /*#__PURE__*/React.createElement("span", {
       className: "ov-name"
-    }, c.name), /*#__PURE__*/React.createElement("input", {
+    }, c.name), /*#__PURE__*/React.createElement(CampoNum, {
       className: "txt rate",
-      type: "number",
-      min: "0",
-      step: "0.5",
+      min: 0,
+      passo: 0.5,
+      vuoto: true,
       placeholder: String(a.rate || 0),
       value: a.rates && a.rates[c.id] != null ? a.rates[c.id] : '',
-      onChange: e => setOverride(a.id, c.id, e.target.value)
+      onNum: n => setOverride(a.id, c.id, n == null ? '' : n)
     }), /*#__PURE__*/React.createElement("span", {
       className: "tiny muted"
     }, "€/h")))));
@@ -9822,14 +10005,13 @@ function ActivitiesModal({
       alignItems: 'center',
       gap: 5
     }
-  }, /*#__PURE__*/React.createElement("input", {
+  }, /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt rate",
-    type: "number",
-    min: "0",
-    step: "0.5",
+    min: 0,
+    passo: 0.5,
     value: schoolRate,
-    onChange: e => {
-      const v = parseFloat(e.target.value) || 0;
+    onNum: nn => {
+      const v = nn || 0;
       upd(nd => {
         nd.settings = {
           ...nd.settings,
@@ -9858,14 +10040,14 @@ function ActivitiesModal({
     key: c2.id
   }, /*#__PURE__*/React.createElement("span", {
     className: "ov-name"
-  }, c2.name), /*#__PURE__*/React.createElement("input", {
+  }, c2.name), /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt rate",
-    type: "number",
-    min: "0",
-    step: "0.5",
+    min: 0,
+    passo: 0.5,
+    vuoto: true,
     placeholder: String(schoolRate),
     value: schoolRates[c2.id] != null ? schoolRates[c2.id] : '',
-    onChange: e => setSchoolRate(c2.id, e.target.value)
+    onNum: n => setSchoolRate(c2.id, n == null ? '' : n)
   }), /*#__PURE__*/React.createElement("span", {
     className: "tiny muted"
   }, "\u20ac/h"))))), /*#__PURE__*/React.createElement("div", {
@@ -10004,14 +10186,13 @@ function ImpostazioniWeekend({ data, upd, onClose }) {
       alignItems: 'center',
       gap: 6
     }
-  }, "Inizio 14:00", /*#__PURE__*/React.createElement("input", {
+  }, "Inizio 14:00", /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt rate",
-    type: "number",
-    min: "0",
-    step: "5",
+    min: 0,
+    passo: 5,
     value: (s.weekendPay || {}).start14 ?? 60,
-    onChange: e => {
-      const v = parseFloat(e.target.value) || 0;
+    onNum: nn => {
+      const v = nn || 0;
       upd(nd => {
         nd.settings = {
           ...nd.settings,
@@ -10029,14 +10210,13 @@ function ImpostazioniWeekend({ data, upd, onClose }) {
       alignItems: 'center',
       gap: 6
     }
-  }, "Inizio 11:00", /*#__PURE__*/React.createElement("input", {
+  }, "Inizio 11:00", /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt rate",
-    type: "number",
-    min: "0",
-    step: "5",
+    min: 0,
+    passo: 5,
     value: (s.weekendPay || {}).start11 ?? 90,
-    onChange: e => {
-      const v = parseFloat(e.target.value) || 0;
+    onNum: nn => {
+      const v = nn || 0;
       upd(nd => {
         nd.settings = {
           ...nd.settings,
@@ -10077,15 +10257,14 @@ function ImpostazioniWeekend({ data, upd, onClose }) {
       alignItems: 'center',
       gap: 6
     }
-  }, "Pulizie prima dell’apertura", /*#__PURE__*/React.createElement("input", {
+  }, "Pulizie prima dell’apertura", /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt rate",
-    type: "number",
-    min: "0",
-    max: "4",
-    step: "0.5",
+    min: 0,
+    max: 4,
+    passo: 0.5,
     value: s.weekendCleaning ?? 1,
-    onChange: e => {
-      const v = parseFloat(e.target.value) || 0;
+    onNum: nn => {
+      const v = nn || 0;
       upd(nd => {
         nd.settings = {
           ...nd.settings,
@@ -10481,6 +10660,9 @@ async function pacchettoPerIlSito({ voci, nomeSede, settimana, settings }) {
    diventano una riga di calendario_sito. Cosi' le chiusure si scrivono una
    volta sola invece di due. */
 const CAL_AVANTI = 365;
+/* nelle pagine del sito si guardano gli ultimi trenta giorni: il resto si vede
+   solo con la spunta «mostra anche le più vecchie» */
+const GIORNI_INDIETRO = 30;
 /* per gli eventi che ricorrono ogni anno: l'occorrenza che viene adesso */
 function ricorrenzaProssima(e, oggi) {
   const g = (d, anno) => anno + '-' + (d || '').slice(5);
@@ -11270,6 +11452,8 @@ function PrenotazioniPanel({
   leggi,
   aggiorna,
   crea,
+  cancella,
+  cancellaRichiesta,
   leggiPostiLiberi,
   segnaProva,
   leggiRichieste,
@@ -11285,7 +11469,7 @@ function PrenotazioniPanel({
   const [err, setErr] = useState('');
   const [stato, setStato] = useState('');
   const [cerca, setCerca] = useState('');
-  const [mostraPassate, setMostraPassate] = useState(false);
+  const [mostraVecchie, setMostraVecchie] = useState(false);
   /* le richieste di chi non ha trovato una data buona */
   const [rich, setRich] = useState([]);
   const [testoRisp, setTestoRisp] = useState({});
@@ -11336,16 +11520,46 @@ function PrenotazioniPanel({
     return [r.nome, r.ragazzo, r.email, r.telefono].some(x => String(x || '').toLowerCase().indexOf(q) >= 0);
   });
   const nuove = righe.filter(r => r.stato === 'nuova').length;
-  /* in alto quelle che devono ancora succedere, dalla più vicina;
-     le passate restano fuori finché non si chiedono */
+  /* in alto quelle che devono ancora succedere, dalla più vicina; sotto le
+     passate degli ultimi trenta giorni. Più vecchie si vedono con la spunta. */
   const oggiIso = isoOf(new Date());
+  const limite = isoOf(addDays(new Date(), -GIORNI_INDIETRO));
   const conOfferta = viste.map(r => ({
     r,
     o: offerta(r.offerta_id)
   }));
   const futura = x => !!(x.o && x.o.data && x.o.data >= oggiIso);
+  /* se dell'offerta non si sa niente, vale la data in cui è arrivata */
+  const quando = x => x.o && x.o.data || String(x.r.creata || '').slice(0, 10);
+  const recente = x => quando(x) >= limite;
   const passate = conOfferta.filter(x => !futura(x));
-  const ordinate = conOfferta.filter(futura).sort((a, b) => String(a.o.data).localeCompare(String(b.o.data)) || String(a.r.creata).localeCompare(String(b.r.creata))).concat(mostraPassate ? passate.sort((a, b) => String((b.o || {}).data || '').localeCompare(String((a.o || {}).data || ''))) : []);
+  const vecchie = passate.filter(x => !recente(x));
+  const ordinate = conOfferta.filter(futura).sort((a, b) => String(a.o.data).localeCompare(String(b.o.data)) || String(a.r.creata).localeCompare(String(b.r.creata))).concat(passate.filter(x => mostraVecchie || recente(x)).sort((a, b) => String(quando(b)).localeCompare(String(quando(a)))));
+  const richViste = rich.filter(x => mostraVecchie || String(x.creata || '').slice(0, 10) >= limite);
+  const richVecchie = rich.filter(x => String(x.creata || '').slice(0, 10) < limite);
+
+  /* cancellare per davvero: serve per ripulire dopo le prove sul campo */
+  const via = async r => {
+    if (!confirm('Cancellare la prenotazione di ' + (r.ragazzo || r.nome) + '? Non torna più.')) return;
+    const res = await cancella(r.id);
+    if (!res.ok) {
+      setErr(res.perche || 'Non è riuscito.');
+      return;
+    }
+    setRighe(l => l.filter(x => x.id !== r.id));
+    if (leggiPostiLiberi) setLiberi((await leggiPostiLiberi()) || {});
+    if (onCambio) onCambio();
+  };
+  const viaRich = async x => {
+    if (!confirm('Cancellare la richiesta di ' + x.nome + '? Non torna più.')) return;
+    const res = await cancellaRichiesta(x.id);
+    if (!res.ok) {
+      setErr(res.perche || 'Non è riuscito.');
+      return;
+    }
+    setRich(l => l.filter(y => y.id !== x.id));
+    if (onCambio) onCambio();
+  };
   const segna = async (r, nuovo) => {
     const res = await aggiorna(r.id, {
       stato: nuovo
@@ -11484,12 +11698,13 @@ function PrenotazioniPanel({
       display: 'inline-flex',
       gap: 5,
       alignItems: 'center'
-    }
+    },
+    title: 'Di suo si vedono le prossime e quelle degli ultimi ' + GIORNI_INDIETRO + ' giorni.'
   }, /*#__PURE__*/React.createElement("input", {
     type: "checkbox",
-    checked: mostraPassate,
-    onChange: e => setMostraPassate(e.target.checked)
-  }), 'mostra anche le passate' + (passate.length ? ' (' + passate.length + ')' : ''))), cloudPronto && /*#__PURE__*/React.createElement("div", {
+    checked: mostraVecchie,
+    onChange: e => setMostraVecchie(e.target.checked)
+  }), 'mostra anche le più vecchie' + (vecchie.length + richVecchie.length ? ' (' + (vecchie.length + richVecchie.length) + ')' : ''))), cloudPronto && /*#__PURE__*/React.createElement("div", {
     className: "roster-scroll"
   }, /*#__PURE__*/React.createElement("table", {
     className: "rep"
@@ -11538,14 +11753,20 @@ function PrenotazioniPanel({
     }, "Presente"), ' ', /*#__PURE__*/React.createElement("button", {
       className: "btn sm",
       onClick: () => segna(r, 'assente')
-    }, "Assente"))));
-  })))), cloudPronto && rich.length > 0 && /*#__PURE__*/React.createElement("div", {
+    }, "Assente")), canEdit && cancella && /*#__PURE__*/React.createElement(React.Fragment, null, ' ', /*#__PURE__*/React.createElement("button", {
+      className: "iconbtn del",
+      title: "Cancella questa prenotazione: non torna più",
+      onClick: () => via(r)
+    }, I.trash))));
+  })))), cloudPronto && richViste.length > 0 && /*#__PURE__*/React.createElement("div", {
     style: {
       marginTop: 16
     }
   }, /*#__PURE__*/React.createElement("div", {
     className: "field-label"
-  }, "Richieste di un'altra giornata", rich.filter(x => x.stato === 'nuova').length ? ' · ' + rich.filter(x => x.stato === 'nuova').length + ' da rispondere' : ''), /*#__PURE__*/React.createElement("div", {
+  }, "Richieste di un'altra giornata", rich.filter(x => x.stato === 'nuova').length ? ' · ' + rich.filter(x => x.stato === 'nuova').length + ' da rispondere' : '', richVecchie.length ? /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted"
+  }, ' · ' + richVecchie.length + ' più vecchie nascoste') : null), /*#__PURE__*/React.createElement("div", {
     className: "tiny muted",
     style: {
       marginBottom: 8
@@ -11556,7 +11777,7 @@ function PrenotazioniPanel({
     className: "rep"
   }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, ['Arrivata', 'Chi', 'Contatti', 'Cosa chiede', 'Stato', ''].map((h, i) => /*#__PURE__*/React.createElement("th", {
     key: i
-  }, h)))), /*#__PURE__*/React.createElement("tbody", null, rich.map(x => /*#__PURE__*/React.createElement("tr", {
+  }, h)))), /*#__PURE__*/React.createElement("tbody", null, richViste.map(x => /*#__PURE__*/React.createElement("tr", {
     key: x.id,
     style: x.stato !== 'nuova' ? {
       opacity: .6
@@ -11600,7 +11821,11 @@ function PrenotazioniPanel({
   }, "Il corso parte"), ' ', /*#__PURE__*/React.createElement("button", {
     className: "btn sm",
     onClick: () => rispondiA(x, 'rifiutata')
-  }, "Non parte"))))))))), aMano && /*#__PURE__*/React.createElement(Modal, {
+  }, "Non parte")), canEdit && cancellaRichiesta && /*#__PURE__*/React.createElement(React.Fragment, null, ' ', /*#__PURE__*/React.createElement("button", {
+    className: "iconbtn del",
+    title: "Cancella questa richiesta: non torna più",
+    onClick: () => viaRich(x)
+  }, I.trash))))))))), aMano && /*#__PURE__*/React.createElement(Modal, {
     title: "Prenotazione presa in palestra",
     onClose: () => setAMano(null),
     maxW: 620
@@ -11768,6 +11993,100 @@ const TIPI_PRE = {
   minorenne_fasi: 'Minorenne già FASI'
 };
 const LOGHI_KEY = 'palestra_turni_loghi';
+const FASI_KEY = 'palestra_turni_fasi';
+/* L'intestazione del file che vuole la FASI, copiata dal loro TEMPLATE
+   caricamentoTessere: va lasciata così com'è, spazi compresi. */
+const FASI_TESTA = 'stagione;tipo tessera;codice fiscale;nome;cognome;comune residenza;indirizzo residenza; cap residenza; email; codice affiliazione; privacy 1; privacy 2';
+const FASI_DEF = {
+  stagione: '',
+  amatore: 'AMATORE',
+  agonista: 'AGONISTA',
+  affiliazione: '24310',
+  si: 'SI',
+  no: 'NO',
+  soloFirmate: false
+};
+const leggiFasi = () => {
+  try {
+    return {
+      ...FASI_DEF,
+      ...JSON.parse(localStorage.getItem(FASI_KEY) || '{}')
+    };
+  } catch (e) {
+    return {
+      ...FASI_DEF
+    };
+  }
+};
+const scriviFasi = v => {
+  try {
+    localStorage.setItem(FASI_KEY, JSON.stringify(v));
+  } catch (e) {}
+};
+/* una riga del file: ogni voce va riempita, quindi si tiene il conto di
+   quelle che mancano e la riga non parte finché non sono a posto */
+const FASI_COLONNE = [['stagione', r => r.__stagione], ['tipo tessera', r => r.__tipo], ['codice fiscale', r => String((r.socio || {}).cf || '').toUpperCase()], ['nome', r => (r.socio || {}).nome], ['cognome', r => (r.socio || {}).cognome], ['comune residenza', r => (r.socio || {}).citta], ['indirizzo residenza', r => {
+  const s = r.socio || {};
+  return ((s.ind || '') + (s.civico ? ' ' + s.civico : '')).trim();
+}], ['cap residenza', r => (r.socio || {}).cap], ['email', r => String((r.socio || {}).email || (r.genitore || {}).email || '').toLowerCase()], ['codice affiliazione', r => r.__affiliazione], ['privacy 1', r => r.__p1], ['privacy 2', r => r.__p2]];
+const csvPulito = v => String(v == null ? '' : v).replace(/[;\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+function righeFasi(righe, cfg) {
+  const dacontrollare = [];
+  const fuori = [];
+  const pronte = [];
+  const mancanti = [];
+  (righe || []).forEach(r => {
+    if (r.tipo_modulo !== 'maggiorenne' && r.tipo_modulo !== 'minorenne') {
+      fuori.push(r);
+      return;
+    }
+    if (r.stato === 'annullata') {
+      fuori.push(r);
+      return;
+    }
+    if (cfg.soloFirmate && r.stato !== 'firmata') {
+      fuori.push(r);
+      return;
+    }
+    const tip = String(r.tipologia || '').toLowerCase();
+    const con = r.consensi || {};
+    const x = {
+      ...r,
+      __stagione: cfg.stagione || r.stagione || '',
+      __tipo: tip.indexOf('agonist') >= 0 ? cfg.agonista : cfg.amatore,
+      __affiliazione: cfg.affiliazione,
+      __p1: con.trattamento ? cfg.si : cfg.no,
+      __p2: con.comunicazione ? cfg.si : cfg.no
+    };
+    const vuoti = FASI_COLONNE.filter(c => !csvPulito(c[1](x))).map(c => c[0]);
+    if (vuoti.length) {
+      mancanti.push({
+        r,
+        vuoti
+      });
+      return;
+    }
+    /* il codice fiscale italiano è di 16 caratteri e il CAP di 5 cifre: se non
+       tornano la riga va nel file comunque, ma la segnaliamo da controllare */
+    const strani = [];
+    const cf = csvPulito(FASI_COLONNE[2][1](x));
+    const cap = csvPulito(FASI_COLONNE[7][1](x));
+    if (!/^[A-Z0-9]{16}$/.test(cf)) strani.push('codice fiscale');
+    if (!/^[0-9]{5}$/.test(cap)) strani.push('CAP');
+    if (strani.length) dacontrollare.push({
+      r,
+      strani
+    });
+    pronte.push(x);
+  });
+  return {
+    pronte,
+    mancanti,
+    fuori,
+    dacontrollare
+  };
+}
+const fileFasi = pronte => [FASI_TESTA].concat(pronte.map(x => FASI_COLONNE.map(c => csvPulito(c[1](x))).join(';'))).join('\r\n') + '\r\n';
 const leggiLoghi = () => {
   try {
     return JSON.parse(localStorage.getItem(LOGHI_KEY) || '{}');
@@ -11798,6 +12117,7 @@ function PreiscrizioniPanel({
   canEdit,
   leggi,
   aggiorna,
+  cancella,
   onCambio
 }) {
   const [righe, setRighe] = useState([]);
@@ -11809,6 +12129,36 @@ function PreiscrizioniPanel({
   const [apertaId, setApertaId] = useState(null);
   const [impostazioni, setImpostazioni] = useState(false);
   const [loghi, setLoghi] = useState(leggiLoghi);
+  const [mostraVecchie, setMostraVecchie] = useState(false);
+  const [fasi, setFasi] = useState(leggiFasi);
+  const [exportApri, setExportApri] = useState(false);
+  /* il file delle tessere guarda tutte le pre-iscrizioni, non quelle che
+     i filtri della pagina stanno mostrando */
+  const [fasiRighe, setFasiRighe] = useState(null);
+  const apriExport = async () => {
+    setExportApri(true);
+    setFasiRighe(null);
+    const r = await leggi({});
+    if (!r.ok) {
+      setErr(r.perche || 'Non è riuscito.');
+      setFasiRighe([]);
+      return;
+    }
+    setFasiRighe(r.righe);
+    /* la stagione: se non l'ho mai scritta la prendo dalle pre-iscrizioni, così
+       la casella è davvero piena e non resta fuori nessuno per una voce vuota */
+    if (!fasi.stagione) {
+      const dalle = (r.righe || []).map(x => String(x.stagione || '').trim()).filter(Boolean);
+      if (dalle.length) setFasi(p => {
+        const v = {
+          ...p,
+          stagione: p.stagione || dalle[0]
+        };
+        scriviFasi(v);
+        return v;
+      });
+    }
+  };
   const carica = async () => {
     if (!cloudPronto) return;
     setCarico(true);
@@ -11825,7 +12175,13 @@ function PreiscrizioniPanel({
     carica();
   }, [cloudPronto, sede, stato]);
   const q = cerca.trim().toLowerCase();
+  /* di suo si vedono quelle degli ultimi trenta giorni: le più vecchie
+     restano nascoste finché non si chiedono */
+  const limite = isoOf(addDays(new Date(), -GIORNI_INDIETRO));
+  const recente = r => String(r.creata || '').slice(0, 10) >= limite;
+  const vecchie = righe.filter(r => !recente(r));
   const viste = righe.filter(r => {
+    if (!mostraVecchie && !recente(r)) return false;
     if (!q) return true;
     const s = r.socio || {};
     return String(r.codice || '').toLowerCase().indexOf(q) >= 0 || String(s.cognome || '').toLowerCase().indexOf(q) >= 0 || String(s.nome || '').toLowerCase().indexOf(q) >= 0;
@@ -11854,6 +12210,18 @@ function PreiscrizioniPanel({
     } : x));
     if (onCambio) onCambio();
     return true;
+  };
+  /* cancellare per davvero: serve per ripulire dopo le prove sul campo */
+  const via = async r => {
+    if (!confirm('Cancellare la pre-iscrizione di ' + nomePre(r) + '? Non torna più.')) return;
+    const res = await cancella(r.id);
+    if (!res.ok) {
+      setErr(res.perche || 'Non è riuscito.');
+      return;
+    }
+    setRighe(l => l.filter(x => x.id !== r.id));
+    setApertaId(null);
+    if (onCambio) onCambio();
   };
   const stampa = async r => {
     setErr('');
@@ -11914,6 +12282,10 @@ function PreiscrizioniPanel({
     disabled: !cloudPronto || carico,
     onClick: carica
   }, carico ? 'Aggiorno…' : 'Aggiorna'), canEdit && /*#__PURE__*/React.createElement("button", {
+    className: "btn sm",
+    disabled: !cloudPronto,
+    onClick: apriExport
+  }, "Tessere FASI"), canEdit && /*#__PURE__*/React.createElement("button", {
     className: "btn sm",
     onClick: () => setImpostazioni(!impostazioni)
   }, "Impostazioni"))), /*#__PURE__*/React.createElement("div", {
@@ -12037,7 +12409,19 @@ function PreiscrizioniPanel({
   }, STATI_PRE.map(x => /*#__PURE__*/React.createElement("option", {
     key: x[0],
     value: x[0]
-  }, x[1])))), cloudPronto && /*#__PURE__*/React.createElement("div", {
+  }, x[1]))), /*#__PURE__*/React.createElement("label", {
+    className: "tiny muted",
+    style: {
+      display: 'inline-flex',
+      gap: 5,
+      alignItems: 'center'
+    },
+    title: 'Di suo si vedono quelle arrivate negli ultimi ' + GIORNI_INDIETRO + ' giorni.'
+  }, /*#__PURE__*/React.createElement("input", {
+    type: "checkbox",
+    checked: mostraVecchie,
+    onChange: e => setMostraVecchie(e.target.checked)
+  }), 'mostra anche le più vecchie' + (vecchie.length ? ' (' + vecchie.length + ')' : ''))), cloudPronto && /*#__PURE__*/React.createElement("div", {
     className: "roster-scroll"
   }, /*#__PURE__*/React.createElement("table", {
     className: "rep"
@@ -12071,7 +12455,193 @@ function PreiscrizioniPanel({
   }, "Stampa"), ' '), /*#__PURE__*/React.createElement("button", {
     className: "btn sm",
     onClick: () => setApertaId(r.id)
-  }, "Apri"))))))), aperta && /*#__PURE__*/React.createElement(Modal, {
+  }, "Apri"), canEdit && cancella && /*#__PURE__*/React.createElement(React.Fragment, null, ' ', /*#__PURE__*/React.createElement("button", {
+    className: "iconbtn del",
+    title: "Cancella questa pre-iscrizione: non torna più",
+    onClick: () => via(r)
+  }, I.trash)))))))), exportApri && (() => {
+    const sorgente = fasiRighe || [];
+    const {
+      pronte,
+      mancanti,
+      dacontrollare
+    } = righeFasi(sorgente, fasi);
+    const cambia = patch => {
+      const v = {
+        ...fasi,
+        ...patch
+      };
+      setFasi(v);
+      scriviFasi(v);
+    };
+    const scarica = () => {
+      const nome = 'fasi-tessere-' + isoOf(new Date()) + '.csv';
+      if (!downloadTesto(fileFasi(pronte), nome)) setErr('Il browser non ha scaricato il file.');else setExportApri(false);
+    };
+    return /*#__PURE__*/React.createElement(Modal, {
+      title: "Tessere FASI: il file da caricare",
+      onClose: () => setExportApri(false),
+      maxW: 760
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "tiny muted",
+      style: {
+        marginBottom: 10
+      }
+    }, "Esce un file ", /*#__PURE__*/React.createElement("b", null, ".csv"), " con l'intestazione del loro modello, punto e virgola come separatore e tutte le voci riempite. Dentro ci vanno solo le pre-iscrizioni da tesserare noi: ", /*#__PURE__*/React.createElement("b", null, "Adulto"), " e ", /*#__PURE__*/React.createElement("b", null, "Minorenne"), ", non chi è già tesserato con un'altra società. Per i minorenni va la residenza del ragazzo e, se non ha un'e-mail sua, quella del genitore."), /*#__PURE__*/React.createElement("div", {
+      className: "field-label"
+    }, "Le voci uguali per tutti"), /*#__PURE__*/React.createElement("div", {
+      className: "lesson-row",
+      style: {
+        gap: 8,
+        flexWrap: 'wrap',
+        marginBottom: 10
+      }
+    }, /*#__PURE__*/React.createElement("label", {
+      className: "tiny muted"
+    }, "stagione", /*#__PURE__*/React.createElement("br", null), /*#__PURE__*/React.createElement("input", {
+      className: "txt",
+      style: {
+        width: 120
+      },
+      placeholder: (sorgente[0] || {}).stagione || '2026-27',
+      value: fasi.stagione,
+      onChange: e => cambia({
+        stagione: e.target.value
+      })
+    })), /*#__PURE__*/React.createElement("label", {
+      className: "tiny muted"
+    }, "codice affiliazione", /*#__PURE__*/React.createElement("br", null), /*#__PURE__*/React.createElement("input", {
+      className: "txt",
+      style: {
+        width: 120
+      },
+      value: fasi.affiliazione,
+      onChange: e => cambia({
+        affiliazione: e.target.value
+      })
+    })), /*#__PURE__*/React.createElement("label", {
+      className: "tiny muted"
+    }, "tipo tessera · amatore", /*#__PURE__*/React.createElement("br", null), /*#__PURE__*/React.createElement("input", {
+      className: "txt",
+      style: {
+        width: 130
+      },
+      value: fasi.amatore,
+      onChange: e => cambia({
+        amatore: e.target.value
+      })
+    })), /*#__PURE__*/React.createElement("label", {
+      className: "tiny muted"
+    }, "· agonista", /*#__PURE__*/React.createElement("br", null), /*#__PURE__*/React.createElement("input", {
+      className: "txt",
+      style: {
+        width: 130
+      },
+      value: fasi.agonista,
+      onChange: e => cambia({
+        agonista: e.target.value
+      })
+    })), /*#__PURE__*/React.createElement("label", {
+      className: "tiny muted"
+    }, "privacy: sì / no", /*#__PURE__*/React.createElement("br", null), /*#__PURE__*/React.createElement("input", {
+      className: "txt",
+      style: {
+        width: 60
+      },
+      value: fasi.si,
+      onChange: e => cambia({
+        si: e.target.value
+      })
+    }), ' ', /*#__PURE__*/React.createElement("input", {
+      className: "txt",
+      style: {
+        width: 60
+      },
+      value: fasi.no,
+      onChange: e => cambia({
+        no: e.target.value
+      })
+    }))), /*#__PURE__*/React.createElement("label", {
+      className: "tiny muted",
+      style: {
+        display: 'inline-flex',
+        gap: 6,
+        alignItems: 'center',
+        marginBottom: 10
+      }
+    }, /*#__PURE__*/React.createElement("input", {
+      type: "checkbox",
+      checked: !!fasi.soloFirmate,
+      onChange: e => cambia({
+        soloFirmate: e.target.checked
+      })
+    }), "solo quelle già firmate"), /*#__PURE__*/React.createElement("div", {
+      className: "years-box",
+      style: {
+        marginBottom: 10
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "years-body"
+    }, fasiRighe === null ? /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, "Sto leggendo tutte le pre-iscrizioni…") : null, /*#__PURE__*/React.createElement("b", null, pronte.length), pronte.length === 1 ? ' tessera pronta' : ' tessere pronte', mancanti.length ? /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, ' · ' + mancanti.length + (mancanti.length === 1 ? ' incompleta, resta fuori' : ' incomplete, restano fuori')) : null, mancanti.length > 0 && /*#__PURE__*/React.createElement("div", {
+      style: {
+        marginTop: 8
+      }
+    }, mancanti.slice(0, 12).map(m => /*#__PURE__*/React.createElement("div", {
+      key: m.r.id,
+      className: "tiny"
+    }, /*#__PURE__*/React.createElement("b", null, nomePre(m.r)), " ", /*#__PURE__*/React.createElement("span", {
+      className: "muted"
+    }, m.r.codice, " · manca ", m.vuoti.join(', ')))), mancanti.length > 12 && /*#__PURE__*/React.createElement("div", {
+      className: "tiny muted"
+    }, "e altre ", mancanti.length - 12, "…"), /*#__PURE__*/React.createElement("div", {
+      className: "tiny muted",
+      style: {
+        marginTop: 6
+      }
+    }, "La FASI vuole tutte le voci piene: queste vanno completate (chiedendo il dato alla persona) oppure caricate a mano.")))), dacontrollare.length > 0 && /*#__PURE__*/React.createElement("div", {
+      className: "years-box",
+      style: {
+        marginBottom: 10
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "years-body"
+    }, /*#__PURE__*/React.createElement("b", null, dacontrollare.length), dacontrollare.length === 1 ? ' da controllare' : ' da controllare', /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, ' · entrano nel file, ma la FASI potrebbe rifiutarle'), /*#__PURE__*/React.createElement("div", {
+      style: {
+        marginTop: 8
+      }
+    }, dacontrollare.slice(0, 12).map(m => /*#__PURE__*/React.createElement("div", {
+      key: m.r.id,
+      className: "tiny"
+    }, /*#__PURE__*/React.createElement("b", null, nomePre(m.r)), " ", /*#__PURE__*/React.createElement("span", {
+      className: "muted"
+    }, m.r.codice, " · ", m.strani.join(' e '), " da rivedere"))), dacontrollare.length > 12 && /*#__PURE__*/React.createElement("div", {
+      className: "tiny muted"
+    }, "e altre ", dacontrollare.length - 12, "…")))), /*#__PURE__*/React.createElement("div", {
+      className: "tiny muted",
+      style: {
+        marginBottom: 10,
+        fontFamily: 'ui-monospace, monospace'
+      }
+    }, FASI_TESTA), /*#__PURE__*/React.createElement("div", {
+      className: "lesson-row",
+      style: {
+        gap: 8,
+        alignItems: 'center'
+      }
+    }, /*#__PURE__*/React.createElement("button", {
+      className: "btn primary",
+      disabled: !pronte.length || fasiRighe === null,
+      onClick: scarica
+    }, "Scarica il file"), /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, "Le voci qui sopra restano salvate su questo dispositivo.")));
+  })(), aperta && /*#__PURE__*/React.createElement(Modal, {
     title: 'Pre-iscrizione ' + aperta.codice,
     onClose: () => setApertaId(null),
     maxW: 780
@@ -12091,7 +12661,10 @@ function PreiscrizioniPanel({
   }, "Firmata"), canEdit && aperta.stato !== 'annullata' && /*#__PURE__*/React.createElement("button", {
     className: "btn",
     onClick: () => annulla(aperta)
-  }, "Annulla"), /*#__PURE__*/React.createElement("span", {
+  }, "Annulla"), canEdit && cancella && /*#__PURE__*/React.createElement("button", {
+    className: "btn",
+    onClick: () => via(aperta)
+  }, "Cancella"), /*#__PURE__*/React.createElement("span", {
     className: 'pre-chip pc-' + aperta.stato
   }, ETICH_PRE[aperta.stato] || aperta.stato)), /*#__PURE__*/React.createElement("div", {
     className: "pre-griglia",
@@ -13396,15 +13969,14 @@ function ImpostazioniTracciatura({ data, upd, onClose }) {
       alignItems: 'center',
       gap: 6
     }
-  }, "Smontaggio prese a inizio giornata", /*#__PURE__*/React.createElement("input", {
+  }, "Smontaggio prese a inizio giornata", /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt rate",
-    type: "number",
-    min: "0",
-    max: "8",
-    step: "0.5",
+    min: 0,
+    max: 8,
+    passo: 0.5,
     value: s.trackingStrip ?? 1,
-    onChange: e => {
-      const v = parseFloat(e.target.value) || 0;
+    onNum: nn => {
+      const v = nn || 0;
       upd(nd => {
         nd.settings = {
           ...nd.settings,
@@ -13558,14 +14130,13 @@ function ImpostazioniTracciatura({ data, upd, onClose }) {
     }
   }), /*#__PURE__*/React.createElement("span", {
     className: "tiny muted"
-  }, "di cui lavaggio prese"), /*#__PURE__*/React.createElement("input", {
+  }, "di cui lavaggio prese"), /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt rate",
-    type: "number",
-    min: "0",
-    step: "0.5",
+    min: 0,
+    passo: 0.5,
     value: (s.trackingPair || {}).washH ?? 1,
-    onChange: e => {
-      const v = parseFloat(e.target.value) || 0;
+    onNum: nn => {
+      const v = nn || 0;
       upd(nd => {
         nd.settings = {
           ...nd.settings,
@@ -17129,19 +17700,32 @@ function FoglioOrePanel({
       }, (v ? v.scelte : []).map(([k, et]) => /*#__PURE__*/React.createElement("option", {
         key: k,
         value: k
-      }, et))) : /*#__PURE__*/React.createElement("input", {
-        className: "txt",
-        type: "number",
-        step: "0.25",
-        min: "0",
-        value: r.h,
-        title: "Ore fatte",
-        onChange: e => cambia(g.iso, c.id, r.id, {
-          h: parseFloat(e.target.value) || 0
+      }, et))) : /*#__PURE__*/React.createElement("span", {
+        className: "ore-mezz"
+      }, /*#__PURE__*/React.createElement("button", {
+        className: "iconbtn mezz",
+        title: "Mezz'ora in meno",
+        onClick: () => cambia(g.iso, c.id, r.id, {
+          h: Math.max(0, Math.round(((Number(r.h) || 0) - 0.5) * 100) / 100)
         })
-      }), /*#__PURE__*/React.createElement("span", {
+      }, "\u2212"), /*#__PURE__*/React.createElement(CampoNum, {
+        className: "txt",
+        min: 0,
+        passo: 0.5,
+        value: r.h,
+        title: "Ore fatte \u00b7 la mezz'ora si scrive 0,5 (o si usano i tasti \u2212 e +)",
+        onNum: n => cambia(g.iso, c.id, r.id, {
+          h: n || 0
+        })
+      }), /*#__PURE__*/React.createElement("button", {
+        className: "iconbtn mezz",
+        title: "Mezz'ora in pi\u00f9",
+        onClick: () => cambia(g.iso, c.id, r.id, {
+          h: Math.round(((Number(r.h) || 0) + 0.5) * 100) / 100
+        })
+      }, "+")), /*#__PURE__*/React.createElement("span", {
         className: "ore-euro",
-        title: "Quanto vale questa riga"
+        title: r.kind ? 'Forfait' : fmtH(Number(r.h) || 0) + ' \u00d7 ' + eur(tariffa(attById[r.actId], c.id)) + '/h \u00b7 tariffa di ' + c.name
       }, eur(valoreRiga(r, c.id))), /*#__PURE__*/React.createElement("button", {
         className: "iconbtn del vis",
         title: "Cancella questa riga",
@@ -17612,31 +18196,31 @@ function PaymentsPanel({
       className: "num mono"
     }, fmtH(p.hours)), /*#__PURE__*/React.createElement("td", {
       className: "num"
-    }, editable ? /*#__PURE__*/React.createElement("input", {
+    }, editable ? /*#__PURE__*/React.createElement(CampoNum, {
       className: "txt",
       style: {
         width: 80,
         textAlign: 'right'
       },
-      type: "number",
-      step: "0.5",
+      passo: 0.5,
+      min: 0,
       value: e.hours,
-      onChange: ev => setRow(c.id, {
-        hours: parseFloat(ev.target.value) || 0
+      onNum: n => setRow(c.id, {
+        hours: n || 0
       })
     }) : fmtH(e.hours)), /*#__PURE__*/React.createElement("td", {
       className: "num"
-    }, editable ? /*#__PURE__*/React.createElement("input", {
+    }, editable ? /*#__PURE__*/React.createElement(CampoNum, {
       className: "txt",
       style: {
         width: 96,
         textAlign: 'right'
       },
-      type: "number",
-      step: "1",
+      passo: 1,
+      min: 0,
       value: Math.round(e.amount * 100) / 100,
-      onChange: ev => setRow(c.id, {
-        amount: parseFloat(ev.target.value) || 0
+      onNum: n => setRow(c.id, {
+        amount: n || 0
       })
     }) : eur(e.amount)), /*#__PURE__*/React.createElement("td", null, editable ? /*#__PURE__*/React.createElement("input", {
       className: "txt",
@@ -22881,17 +23465,16 @@ function TrackingPanel({
     })
   })) : cs.start + '\u2013' + cs.end), /*#__PURE__*/React.createElement("td", {
     className: "num"
-  }, canEdit ? /*#__PURE__*/React.createElement("input", {
+  }, canEdit ? /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt",
-    type: "number",
-    min: "0",
-    step: "0.5",
+    min: 0,
+    passo: 0.5,
     style: {
       width: 64
     },
     value: cs.washH != null ? cs.washH : 1,
-    onChange: e => setClean(cs.id, {
-      washH: parseFloat(e.target.value) || 0
+    onNum: nn => setClean(cs.id, {
+      washH: nn || 0
     })
   }) : fmtH(cs.washH != null ? cs.washH : 1)), canEdit && /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement("button", {
     className: "iconbtn del",
@@ -24375,18 +24958,17 @@ function CleaningPanel({
   }, "\u2014 chi pulisce \u2014"), collabs.map(c2 => /*#__PURE__*/React.createElement("option", {
     key: c2.id,
     value: c2.id
-  }, c2.name))), !giornaliere && /*#__PURE__*/React.createElement("input", {
+  }, c2.name))), !giornaliere && /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt",
-    type: "number",
-    min: "0.5",
-    step: "0.5",
+    min: 0,
+    passo: 0.5,
     style: {
       width: 66
     },
     value: nuova.ore,
-    onChange: e => setNuova({
+    onNum: nn => setNuova({
       ...nuova,
-      ore: e.target.value
+      ore: nn == null ? '' : nn
     })
   }), !giornaliere && /*#__PURE__*/React.createElement("span", {
     className: "tiny muted"
@@ -24675,18 +25257,17 @@ function CleaningPanel({
   }, "\u2014 chi pulisce \u2014"), collabs.map(c2 => /*#__PURE__*/React.createElement("option", {
     key: c2.id,
     value: c2.id
-  }, c2.name))), /*#__PURE__*/React.createElement("input", {
+  }, c2.name))), /*#__PURE__*/React.createElement(CampoNum, {
     className: "txt",
-    type: "number",
-    min: "0.5",
-    step: "0.5",
+    min: 0,
+    passo: 0.5,
     style: {
       width: 66
     },
     value: cic.ore,
-    onChange: e => setCic({
+    onNum: nn => setCic({
       ...cic,
-      ore: e.target.value
+      ore: nn == null ? '' : nn
     })
   }), /*#__PURE__*/React.createElement("span", {
     className: "tiny muted"
@@ -24990,9 +25571,11 @@ function AccountModal({
   onSaveConfig,
   onLogin,
   onLogout,
+  onLogoutAll,
   onRefresh,
   onRemoveConfig,
   deviceName,
+  statoDisp,
   others,
   onDeviceName,
   collabs,
@@ -25003,6 +25586,7 @@ function AccountModal({
 }) {
   const app = usaInstallazione();
 
+  const [usciteTutte, setUsciteTutte] = useState('');
   const [url, setUrl] = useState(cfg ? cfg.url : '');
   const [key, setKey] = useState(cfg ? cfg.key : '');
   const [email, setEmail] = useState('');
@@ -25060,7 +25644,12 @@ function AccountModal({
     style: {
       marginTop: 10
     }
-  }, "La chiave “anon” è pubblica e sicura da inserire: i dati restano protetti dal login e dalle regole del database.")) : !session ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("p", {
+  }, "La chiave “anon” è pubblica e sicura da inserire: i dati restano protetti dal login e dalle regole del database.")) : !session ? /*#__PURE__*/React.createElement(React.Fragment, null, usciteTutte && /*#__PURE__*/React.createElement("div", {
+    className: "warn-box",
+    style: {
+      marginBottom: 10
+    }
+  }, usciteTutte), /*#__PURE__*/React.createElement("p", {
     className: "tiny muted",
     style: {
       marginTop: 0
@@ -25136,12 +25725,17 @@ function AccountModal({
     className: "lesson-row"
   }, /*#__PURE__*/React.createElement("b", null, nomeProfilo(me, collabs || [], sedi) || deviceName || '\u2014'), /*#__PURE__*/React.createElement("span", {
     className: "ro-pill"
-  }, I.lock, " bloccato")), /*#__PURE__*/React.createElement("div", {
+  }, I.lock, " non si cambia da qui")), statoDisp && /*#__PURE__*/React.createElement("div", {
+    className: "tiny",
+    style: {
+      margin: '4px 0 0'
+    }
+  }, statoDisp), /*#__PURE__*/React.createElement("div", {
     className: "tiny muted",
     style: {
       margin: '4px 0 10px'
     }
-  }, "Si sceglie alla prima apertura. Per cambiarlo, dal computer admin: menu ", /*#__PURE__*/React.createElement("b", null, "Accessi"), ", cestino accanto a questo dispositivo."), /*#__PURE__*/React.createElement("div", {
+  }, "Il profilo si sceglie alla prima apertura e questa finestra non lo cambia. Per cambiarlo, dal computer admin: menu ", /*#__PURE__*/React.createElement("b", null, "Accessi"), ", cestino accanto a questo dispositivo."), /*#__PURE__*/React.createElement("div", {
     style: {
       display: 'flex',
       gap: 8,
@@ -25152,8 +25746,15 @@ function AccountModal({
     onClick: onRefresh
   }, "Aggiorna dal cloud"), /*#__PURE__*/React.createElement("button", {
     className: "btn",
-    onClick: onLogout
+    onClick: () => {
+      if (confirm('Uscire dal cloud su questo dispositivo? Gli altri restano collegati e i dati restano qui: per rientrare servono e-mail e password.')) onLogout();
+    }
   }, "Esci")), /*#__PURE__*/React.createElement("div", {
+    className: "tiny muted",
+    style: {
+      marginTop: 6
+    }
+  }, "\u00abEsci\u00bb vale solo per questo dispositivo: gli altri restano collegati."), /*#__PURE__*/React.createElement("div", {
     className: "field-label",
     style: {
       marginTop: 14
@@ -25182,8 +25783,26 @@ function AccountModal({
     }
   }, /*#__PURE__*/React.createElement("button", {
     className: "btn danger",
-    onClick: onRemoveConfig
-  }, "Scollega progetto (torna solo-locale)")), /*#__PURE__*/React.createElement("div", {
+    onClick: () => {
+      if (confirm('Scollegare il progetto su questo dispositivo? L\u2019app torna solo-locale: i dati restano qui, ma smette di parlare col cloud finch\u00e9 non rimetti indirizzo e chiave. Gli altri dispositivi restano collegati.')) onRemoveConfig();
+    }
+  }, "Scollega progetto (torna solo-locale)"), session && unlocked && /*#__PURE__*/React.createElement("button", {
+    className: "btn danger",
+    style: {
+      marginLeft: 8
+    },
+    onClick: async () => {
+      if (!confirm('Far uscire dal cloud tutti i dispositivi, compreso questo? Serve se si perde un telefono o un computer. Ognuno dovr\u00e0 rientrare con e-mail e password; i dati non si toccano.')) return;
+      setUsciteTutte('sto uscendo\u2026');
+      const r = await onLogoutAll();
+      setUsciteTutte(r && r.error ? 'Non \u00e8 riuscito: ' + r.error : 'Fatto: ora devono rientrare tutti.');
+    }
+  }, "Fai uscire tutti i dispositivi"), unlocked && (session || usciteTutte) && /*#__PURE__*/React.createElement("div", {
+    className: "tiny muted",
+    style: {
+      marginTop: 6
+    }
+  }, usciteTutte || "\u00abFai uscire tutti i dispositivi\u00bb: da usare solo se un telefono o un computer \u00e8 andato perso. Cancella il collegamento su tutti, questo compreso; i dati restano dove sono.")), /*#__PURE__*/React.createElement("div", {
     className: "warn-box",
     style: {
       marginTop: 14
