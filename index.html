@@ -427,6 +427,7 @@ table.isc th.nm,table.isc td.nm{min-width:150px;}
   .scelta-testa h1{font-size:22px;}
   .sede-card.sede-big{padding:22px 20px;font-size:20px;}
 }
+.warn-txt{color:var(--warn);font-weight:600;}
 .sede-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;}
 .sede-card{display:flex;flex-direction:column;gap:4px;align-items:flex-start;padding:18px 20px;border:1px solid var(--line-2);border-radius:12px;background:#fff;cursor:pointer;font:inherit;text-align:left;}
 .sede-card:hover{border-color:var(--accent);box-shadow:0 2px 10px rgba(15,23,42,.06);}
@@ -624,11 +625,14 @@ table.rep.roster td.cert-warn{background:#fef3c7;}
 /* ---------- unified weekly grid (pagina turni) ---------- */
 .wk-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--line);}
 .wk-scroll{overflow:auto;max-height:74vh;position:relative;-webkit-overflow-scrolling:touch;}
-.wk{display:grid;background:var(--line);gap:1px;min-width:min-content;}
+.wk{display:grid;background:#E8ECF3;gap:1px;min-width:min-content;}
 .wk-corner{background:var(--surface-2);position:sticky;left:0;z-index:5;}
 .wk-corner.c1{top:0;}
 .wk-corner.c2{top:27px;}
-.wk-day{background:var(--surface-2);position:sticky;top:0;z-index:3;display:flex;align-items:center;justify-content:center;gap:6px;font-size:10.5px;font-weight:700;color:var(--ink-soft);white-space:nowrap;padding:0 4px;overflow:hidden;}
+.wk-day{background:var(--surface-2);position:sticky;top:0;z-index:3;display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;font-weight:700;letter-spacing:.02em;color:var(--ink);white-space:nowrap;padding:0 4px;overflow:hidden;}
+.wk-day.festa{background:#F6F4FA;}
+.wk-day.oggi{background:var(--accent-weak);color:var(--accent-ink);box-shadow:inset 0 -2px 0 var(--accent);}
+.wk-day.oggi .wv-date{color:var(--accent-ink);}
 .wk-day .wv-date{font-weight:500;color:var(--muted);}
 .wk-day.closed{color:var(--muted);}
 .wk-clear{border:none;background:transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;padding:0;opacity:.55;transition:.1s;}
@@ -647,9 +651,22 @@ table.rep.roster td.cert-warn{background:#fef3c7;}
 .wk-col:hover .col-hide{opacity:.65;}
 .wk-time{background:var(--surface-2);position:sticky;left:0;z-index:2;display:flex;align-items:center;justify-content:flex-end;padding:0 6px;font-size:9px;color:var(--muted);font-family:'IBM Plex Mono',monospace;}
 .wk-time.hour{color:var(--ink-soft);font-weight:600;}
+/* ---- le caselle della griglia ----
+   Una fila di mezz'ore con la stessa attività si vede come un blocco solo:
+   bordi arrotondati sopra e sotto, e dentro niente righe che la spezzano. */
 .wk-slot{background:var(--surface);cursor:crosshair;position:relative;transition:background .04s;touch-action:pan-x pan-y;}
+.wk-slot.g1:not(.filled){background:#FBFCFE;}
+.wk-slot.oggi:not(.filled){background:#F7F9FF;}
+.wk-slot.filled{z-index:1;}
+.wk-slot.filled:not(.bstart){margin-top:-1px;}
+.wk-slot.filled.hour{box-shadow:none;}
+.wk-slot.filled:not(.bstart){box-shadow:none;}
+.wk-slot.filled.bstart{border-top-left-radius:8px;border-top-right-radius:8px;box-shadow:0 -1px 0 rgba(16,20,30,.06);z-index:3;}
+.wk-slot.filled.bend{border-bottom-left-radius:8px;border-bottom-right-radius:8px;box-shadow:0 2px 4px rgba(16,20,30,.16);}
+.wk-slot.filled.bstart.bend{box-shadow:0 2px 4px rgba(16,20,30,.16);}
 .wk.painting .wk-slot{touch-action:none;}
 .wk-slot.hour{box-shadow:inset 0 1px 0 var(--line-2);}
+.wk-slot:not(.hour):not(.filled){box-shadow:inset 0 1px 0 #F2F5FA;}
 .wk-slot:hover{background:var(--accent-weak);}
 .wk-slot.filled:hover{filter:brightness(.94);}
 .wk-slot.ro{cursor:default;}
@@ -666,8 +683,9 @@ table.rep.roster td.cert-warn{background:#fef3c7;}
 .wk-slot.ph{cursor:default;}
 .wk-slot.ph:hover{background:var(--surface);}
 .wk-slot.ph.closed:hover{background:var(--surface-2);}
-.wk .dstart{border-left:2px solid var(--line-2);}
-.wk .slot-lbl{font-size:8.5px;left:3px;right:2px;}
+.wk .dstart{border-left:2px solid #C7D0E0;}
+.wk .slot-lbl{font-size:9.5px;left:6px;right:4px;top:3px;font-weight:700;}
+.wk .slot-ore{position:absolute;left:6px;right:4px;top:15px;font-size:8.5px;font-weight:600;opacity:.75;letter-spacing:.02em;white-space:nowrap;overflow:hidden;pointer-events:none;font-family:'IBM Plex Mono',monospace;}
 
 /* ---------- pagamenti ---------- */
 .pay-controls{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:14px;}
@@ -1257,7 +1275,7 @@ function pushBackup(dataObj) {
 }
 /* numero di versione: compare accanto al titolo, serve a capire al volo se il
    file aperto e' quello aggiornato */
-const VERSIONE = 'v4.1';
+const VERSIONE = 'v4.4';
 const DEVICE_NAME_KEY = 'palestra_turni_device_name';
 const ME_KEY = 'palestra_turni_me'; // collaboratore di questo dispositivo, per la vista "i miei turni"
 const SOLOMIE_KEY = 'palestra_turni_solo_mie'; // interruttore fra i propri turni e tutti
@@ -2322,7 +2340,24 @@ function motoreOre(statoSede) {
       });
     });
     (data.courses || []).forEach(g => {
-      if (!g.date || !g.start || !g.end) return;
+      if (!g.date) return;
+      const eti = (g.kind === 'centro' ? 'centro estivo' : 'scuola') + (g.classe ? ' · ' + g.classe : '');
+      /* una classe può avere istruttori diversi in ore diverse: in quel caso
+         ogni fascia è una voce a sé, con le sue ore e la sua gente */
+      const fasce = Array.isArray(g.fasce) ? g.fasce.filter(f => f && f.start && f.end) : [];
+      if (fasce.length) {
+        fasce.forEach(f => out.push({
+          iso: g.date,
+          date: parseISO(g.date),
+          start: f.start,
+          end: f.end,
+          actId: SCHOOL_ACT.id,
+          collabIds: f.collabIds || [],
+          label: eti
+        }));
+        return;
+      }
+      if (!g.start || !g.end) return;
       out.push({
         iso: g.date,
         date: parseISO(g.date),
@@ -2330,7 +2365,7 @@ function motoreOre(statoSede) {
         end: g.end,
         actId: SCHOOL_ACT.id,
         collabIds: g.collabIds || [],
-        label: g.kind === 'centro' ? 'centro estivo' : 'scuola'
+        label: eti
       });
     });
     // giornate di tracciatura: l'attivita' dipende dal tipo di settore
@@ -4452,6 +4487,7 @@ function ColorPicker({
 function App() {
   /* il contenitore con tutte le sedi; l'app lavora sulla sede aperta */
   const [contenitore, setContenitore] = useState(null);
+  const [impSito, setImpSito] = useState(false);
   const [sedeId, setSedeId] = useState(null);
   const sedi = contenitore && contenitore.sedi || [];
   const sedeCorrente = sedi.find(x => x.id === sedeId) || null;
@@ -7997,7 +8033,7 @@ function App() {
       key: 'soci',
       label: 'Prenotazioni sito',
       badge: nuovePre + nuovePren + nuoveRich,
-      pages: [['prenotazioni', 'Prenotazioni'], ['posti', 'Posti per il sito'], ['preiscrizioni', 'Pre-iscrizioni']]
+      pages: [['preiscrizioni', 'Pre-iscrizioni'], ['primo', 'Primo ingresso'], ['adulti-sito', 'Corsi adulti'], ['ragazzi-sito', 'Corsi ragazzi']]
     }];
     const NAV_PRIV = [{
       key: 'riepilogo',
@@ -8449,9 +8485,10 @@ function App() {
       const dt = dateOfDay(d);
       const cl = closureFor(dt);
       const n = colsOf(d);
+      const oggiQui = dt && isoOf(dt) === isoOf(new Date());
       return /*#__PURE__*/React.createElement("div", {
         key: 'dh' + d,
-        className: 'wk-day dstart' + (cl ? ' closed' : ''),
+        className: 'wk-day dstart' + (cl ? ' closed' : '') + (d >= 5 ? ' festa' : '') + (oggiQui ? ' oggi' : ''),
         style: {
           gridColumn: `span ${n}`
         },
@@ -8551,9 +8588,13 @@ function App() {
           const split = multi.length > 1;
           const prevMulti = split ? multiAt(d, c.id, i - 1) : [];
           const showSplitLbl = split && prevMulti.length !== multi.length;
+          /* una fila di mezz'ore con la stessa attivita' e' un blocco solo:
+             si arrotonda in cima e in fondo e dentro spariscono le righe */
+          const finisce = act && aId !== resolveAt(d, c.id, i + 1);
+          const dOggi = dateOfDay(d);
           return /*#__PURE__*/React.createElement("div", {
             key: 's' + d + '-' + c.id + '-' + i,
-            className: 'wk-slot' + (ci === 0 ? ' dstart' : '') + (onHour ? ' hour' : '') + (act ? ' filled' : '') + (vac ? ' ferie' : '') + (isCourse ? ' course' : '') + (split ? ' multi' : '') + (canPaint && !isCourse ? '' : ' ro') + (cl ? ' closed' : ''),
+            className: 'wk-slot g' + d % 2 + (ci === 0 ? ' dstart' : '') + (onHour ? ' hour' : '') + (act ? ' filled' : '') + (act && showLbl ? ' bstart' : '') + (finisce ? ' bend' : '') + (vac ? ' ferie' : '') + (isCourse ? ' course' : '') + (split ? ' multi' : '') + (canPaint && !isCourse ? '' : ' ro') + (cl ? ' closed' : '') + (dOggi && isoOf(dOggi) === isoOf(new Date()) ? ' oggi' : ''),
             style: act && !split ? {
               background: colCella,
               color: textOn(colCella)
@@ -8571,9 +8612,22 @@ function App() {
               background: x.color,
               color: textOn(x.color)
             }
-          }, showSplitLbl ? x.abbr : '')) : showLbl && /*#__PURE__*/React.createElement("span", {
+          }, showSplitLbl ? x.abbr : '')) : showLbl && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", {
             className: "slot-lbl"
-          }, act.abbr || act.name));
+          }, act.abbr || act.name), (() => {
+            /* sui blocchi abbastanza alti scriviamo anche l'orario:
+               una riga sola, cosi' si legge il turno senza contare le righe */
+            let j = i + 1;
+            while (resolveAt(d, c.id, j) === aId) j++;
+            if (j - i < 3) return null;
+            const ora = k => {
+              const m = settings.startHour * 60 + k * 30;
+              return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+            };
+            return /*#__PURE__*/React.createElement("span", {
+              className: "slot-ore"
+            }, ora(i) + '\u2013' + ora(j));
+          })()));
         }), addSlot];
       }));
     })));
@@ -8797,22 +8851,14 @@ function App() {
     setMe: setMe,
     vistaMie: soloMieView,
     setVistaMie: setSoloMie
-  }), page === 'posti' && /*#__PURE__*/React.createElement(PostiPanel, {
-    canEdit: puoEntrare,
-    data: data,
-    upd: upd,
-    actById: actById,
-    nomeSede: (sedi.find(x => x.id === sedeId) || {}).nome || '',
-    cloudPronto: !!session,
-    cloudUid: session ? session.user.id : '',
-    inviaOfferte: inviaOfferte,
-    leggiPostiLiberi: leggiPostiLiberi,
-    leggiAlternative: leggiAlternative,
-    salvaAlternativa: salvaAlternativa,
-    togliAlternativa: togliAlternativa
-  }), page === 'prenotazioni' && /*#__PURE__*/React.createElement(PrenotazioniPanel, {
+  }), ['ragazzi-sito', 'adulti-sito', 'primo'].indexOf(page) !== -1 && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(PrenotazioniPanel, {
     cloudPronto: !!session,
     canEdit: puoEntrare,
+    tipo: page === 'ragazzi-sito' ? 'prova' : page === 'adulti-sito' ? 'corso' : 'prima_volta',
+    titolo: page === 'ragazzi-sito' ? 'Prove dei corsi ragazzi' : page === 'adulti-sito' ? 'Prenotazioni dei corsi adulti' : 'Primo ingresso con un istruttore',
+    conRichieste: page === 'adulti-sito',
+    impAperte: impSito,
+    onImpostazioni: () => setImpSito(v => !v),
     leggi: leggiPrenotazioni,
     aggiorna: aggiornaPrenotazione,
     crea: creaPrenotazione,
@@ -8826,7 +8872,21 @@ function App() {
       contaNuovePren();
       contaNuoveRich();
     }
-  }), page === 'preiscrizioni' && /*#__PURE__*/React.createElement(PreiscrizioniPanel, {
+  }), impSito && puoEntrare && /*#__PURE__*/React.createElement(PostiPanel, {
+    canEdit: puoEntrare,
+    sezione: page === 'ragazzi-sito' ? 'ragazzi' : page === 'adulti-sito' ? 'adulti' : 'primo',
+    data: data,
+    upd: upd,
+    actById: actById,
+    nomeSede: (sedi.find(x => x.id === sedeId) || {}).nome || '',
+    cloudPronto: !!session,
+    cloudUid: session ? session.user.id : '',
+    inviaOfferte: inviaOfferte,
+    leggiPostiLiberi: leggiPostiLiberi,
+    leggiAlternative: leggiAlternative,
+    salvaAlternativa: salvaAlternativa,
+    togliAlternativa: togliAlternativa
+  })), page === 'preiscrizioni' && /*#__PURE__*/React.createElement(PreiscrizioniPanel, {
     cloudPronto: !!session,
     canEdit: puoEntrare,
     cloudUid: session ? session.user.id : '',
@@ -10753,8 +10813,15 @@ function PostiPanel({
   leggiPostiLiberi,
   leggiAlternative,
   salvaAlternativa,
-  togliAlternativa
+  togliAlternativa,
+  sezione
 }) {
+  /* la pagina è divisa per tipo di prenotazione: ogni pagina mostra solo la
+     sua parte, dietro al pulsante «Impostazioni» */
+  const sez = sezione || 'ragazzi';
+  const perRagazzi = sez === 'ragazzi',
+    perAdulti = sez === 'adulti',
+    perPrimo = sez === 'primo';
   const [esito, setEsito] = useState('');
   const [liberi, setLiberi] = useState({});
   const [impostazioni, setImpostazioni] = useState(false);
@@ -10981,17 +11048,17 @@ function PostiPanel({
     className: "panel-head"
   }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     className: "panel-title"
-  }, "Posti per il sito"), /*#__PURE__*/React.createElement("div", {
+  }, perRagazzi ? 'Posti per le prove dei corsi ragazzi' : perAdulti ? 'Corsi adulti sul sito' : 'Primo ingresso: quando si può venire'), /*#__PURE__*/React.createElement("div", {
     className: "tiny muted"
-  }, voci.length ? voci.length + (voci.length === 1 ? ' offerta aperta' : ' offerte aperte') : 'niente aperto al momento')), canEdit && /*#__PURE__*/React.createElement("div", {
+  }, voci.length ? voci.length + (voci.length === 1 ? ' offerta aperta in tutto' : ' offerte aperte in tutto') : 'niente aperto al momento')), canEdit && /*#__PURE__*/React.createElement("div", {
     className: "lesson-row",
     style: {
       gap: 8
     }
-  }, /*#__PURE__*/React.createElement("button", {
+  }, perRagazzi && /*#__PURE__*/React.createElement("button", {
     className: "btn sm",
     onClick: () => setImpostazioni(!impostazioni)
-  }, "Impostazioni"), /*#__PURE__*/React.createElement("button", {
+  }, "SQL delle tabelle"), /*#__PURE__*/React.createElement("button", {
     className: "btn sm primary",
     disabled: !cloudPronto || esito === 'in' || !voci.length,
     onClick: pubblica
@@ -11002,7 +11069,7 @@ function PostiPanel({
     style: {
       marginBottom: 10
     }
-  }, !canEdit ? 'Qui vedi cosa è aperto sul sito. Per cambiare i posti serve il profilo admin o un computer della palestra.' : esito && esito !== 'in' ? esito : !cloudPronto ? 'Senza collegamento al cloud niente va sul sito: appena ti colleghi parte da solo.' : daMandare.length ? daMandare.length + (daMandare.length === 1 ? ' offerta da aggiornare sul sito (parte da sola entro due minuti).' : ' offerte da aggiornare sul sito (partono da sole entro due minuti).') : 'Il sito è aggiornato. Mettendo o togliendo posti, cambia da solo.'), impostazioni && canEdit && /*#__PURE__*/React.createElement("div", {
+  }, !canEdit ? 'Qui vedi cosa è aperto sul sito. Per cambiare i posti serve il profilo admin o un computer della palestra.' : esito && esito !== 'in' ? esito : !cloudPronto ? 'Senza collegamento al cloud niente va sul sito: appena ti colleghi parte da solo.' : daMandare.length ? daMandare.length + (daMandare.length === 1 ? ' offerta da aggiornare sul sito (parte da sola entro due minuti).' : ' offerte da aggiornare sul sito (partono da sole entro due minuti).') : 'Il sito è aggiornato. Mettendo o togliendo posti, cambia da solo.'), impostazioni && canEdit && perRagazzi && /*#__PURE__*/React.createElement("div", {
     className: "years-box",
     style: {
       marginBottom: 12
@@ -11026,7 +11093,7 @@ function PostiPanel({
       fontSize: 12
     },
     value: sqlPrenotazioni(cloudUid)
-  }))), /*#__PURE__*/React.createElement("div", {
+  }))), perRagazzi && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     className: "years-box",
     style: {
       marginBottom: 12
@@ -11145,10 +11212,10 @@ function PostiPanel({
         className: "muted"
       }, da) : null));
     }));
-  })))), /*#__PURE__*/React.createElement("div", {
+  }))))), perAdulti && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     className: "field-label",
     style: {
-      marginTop: 16
+      marginTop: 0
     }
   }, "Cicli del corso adulti · prossimi ", CICLI_AVANTI, " giorni"), /*#__PURE__*/React.createElement("div", {
     className: "tiny muted",
@@ -11206,10 +11273,10 @@ function PostiPanel({
     }, statoSito(c, n), aMano != null ? /*#__PURE__*/React.createElement("div", {
       className: "muted"
     }, "numero scritto qui") : null));
-  })))), /*#__PURE__*/React.createElement("div", {
+  }))))), perPrimo && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     className: "field-label",
     style: {
-      marginTop: 16
+      marginTop: 0
     }
   }, "La prima volta con un istruttore · prossimi ", OFF_GIORNI, " giorni"), /*#__PURE__*/React.createElement("div", {
     className: "tiny muted",
@@ -11331,7 +11398,7 @@ function PostiPanel({
         marginTop: 6
       }
     }, "Gli orari che mancano sono coperti dai corsi (con i ", pv.prima, " minuti liberi prima) o fuori dall'apertura."))));
-  })))), /*#__PURE__*/React.createElement("div", {
+  }))))), perAdulti && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     className: "field-label",
     style: {
       marginTop: 16
@@ -11408,7 +11475,7 @@ function PostiPanel({
     disabled: !altNuova.trim(),
     onClick: aggiungiAlt
   }, I.plus, " Aggiungi")))), cicliVecchi.length > 0 && /*#__PURE__*/React.createElement("div", {
-    className: "years-box",
+    className: "years-box boxVecchi",
     style: {
       marginTop: 12
     }
@@ -11451,7 +11518,7 @@ function PostiPanel({
     className: "iconbtn del",
     title: "Togli questo ciclo",
     onClick: () => delCicloVecchio(c.id)
-  }, I.trash)))))));
+  }, I.trash))))))));
 }
 
 /* ---- Prenotazioni arrivate dal sito ---- */
@@ -11467,8 +11534,16 @@ function PrenotazioniPanel({
   segnaProva,
   leggiRichieste,
   rispondi,
-  onCambio
+  onCambio,
+  tipo,
+  titolo,
+  conRichieste,
+  impAperte,
+  onImpostazioni
 }) {
+  /* ogni pagina mostra un tipo solo: prove dei corsi ragazzi, primo ingresso
+     o cicli del corso adulti. Senza «tipo» le mostra tutte. */
+  const soloTipo = tipo || null;
   const [righe, setRighe] = useState([]);
   const [offerte, setOfferte] = useState([]);
   const [liberi, setLiberi] = useState({});
@@ -11523,12 +11598,19 @@ function PrenotazioniPanel({
     caricaRich();
   }, [cloudPronto, stato]);
   const offerta = id => offerte.find(o => o.id === id) || {};
+  /* il tipo della prenotazione: lo dice l'offerta a cui è legata. Se l'offerta
+     non c'è più, la riga finisce fra le prove, dove la si vede comunque. */
+  const tipoDi = r => {
+    const o = offerte.find(x => x.id === r.offerta_id);
+    return o && o.tipo || 'prova';
+  };
+  const mie = soloTipo ? righe.filter(r => tipoDi(r) === soloTipo) : righe;
   const q = cerca.trim().toLowerCase();
-  const viste = righe.filter(r => {
+  const viste = mie.filter(r => {
     if (!q) return true;
     return [r.nome, r.ragazzo, r.email, r.telefono].some(x => String(x || '').toLowerCase().indexOf(q) >= 0);
   });
-  const nuove = righe.filter(r => r.stato === 'nuova').length;
+  const nuove = mie.filter(r => r.stato === 'nuova').length;
   /* in alto quelle che devono ancora succedere, dalla più vicina; sotto le
      passate degli ultimi trenta giorni. Più vecchie si vedono con la spunta. */
   const oggiIso = isoOf(new Date());
@@ -11593,7 +11675,7 @@ function PrenotazioniPanel({
 
   /* le offerte ancora aperte, su cui si può prenotare al banco */
   const oggi = isoOf(new Date());
-  const aperte = offerte.filter(o => o.attiva && o.data >= oggi).sort((a, b) => a.data.localeCompare(b.data));
+  const aperte = offerte.filter(o => o.attiva && o.data >= oggi && (!soloTipo || (o.tipo || 'prova') === soloTipo)).sort((a, b) => a.data.localeCompare(b.data));
   const nuovoAMano = () => setAMano({
     offerta_id: (aperte[0] || {}).id || '',
     nome: '',
@@ -11651,9 +11733,9 @@ function PrenotazioniPanel({
     className: "panel-head"
   }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     className: "panel-title"
-  }, "Prenotazioni"), /*#__PURE__*/React.createElement("div", {
+  }, titolo || 'Prenotazioni'), /*#__PURE__*/React.createElement("div", {
     className: "tiny muted"
-  }, righe.length, righe.length === 1 ? ' prenotazione' : ' prenotazioni', nuove ? ' · ' + nuove + ' da confermare' : '')), /*#__PURE__*/React.createElement("div", {
+  }, mie.length, mie.length === 1 ? ' prenotazione' : ' prenotazioni', nuove ? ' · ' + nuove + ' da confermare' : '')), /*#__PURE__*/React.createElement("div", {
     className: "lesson-row",
     style: {
       gap: 8
@@ -11662,7 +11744,10 @@ function PrenotazioniPanel({
     className: "btn sm",
     disabled: !cloudPronto || carico,
     onClick: carica
-  }, carico ? 'Aggiorno…' : 'Aggiorna'), canEdit && /*#__PURE__*/React.createElement("button", {
+  }, carico ? 'Aggiorno…' : 'Aggiorna'), canEdit && onImpostazioni && /*#__PURE__*/React.createElement("button", {
+    className: 'btn sm' + (impAperte ? ' primary' : ''),
+    onClick: onImpostazioni
+  }, "Impostazioni"), canEdit && /*#__PURE__*/React.createElement("button", {
     className: "btn sm primary",
     disabled: !cloudPronto,
     onClick: nuovoAMano
@@ -11767,7 +11852,7 @@ function PrenotazioniPanel({
       title: "Cancella questa prenotazione: non torna più",
       onClick: () => via(r)
     }, I.trash))));
-  })))), cloudPronto && richViste.length > 0 && /*#__PURE__*/React.createElement("div", {
+  })))), cloudPronto && conRichieste && richViste.length > 0 && /*#__PURE__*/React.createElement("div", {
     style: {
       marginTop: 16
     }
@@ -11985,6 +12070,7 @@ function PrenotazioniPanel({
     className: "tiny muted"
   }, "Occupa un posto come quelle che arrivano dal sito."))))));
 }
+
 /* ---- la pagina delle pre-iscrizioni (segreteria) ----
    Le righe stanno solo su Supabase: qui si leggono, si stampano e si segnano.
    I loghi per la stampa restano nel browser di questo dispositivo. */
@@ -12134,6 +12220,8 @@ function PreiscrizioniPanel({
   const [err, setErr] = useState('');
   const [sede, setSede] = useState('');
   const [stato, setStato] = useState('');
+  /* da tesserare noi oppure già tesserati con un'altra società */
+  const [fasiFiltro, setFasiFiltro] = useState('');
   const [cerca, setCerca] = useState('');
   const [apertaId, setApertaId] = useState(null);
   const [impostazioni, setImpostazioni] = useState(false);
@@ -12189,8 +12277,15 @@ function PreiscrizioniPanel({
   const limite = isoOf(addDays(new Date(), -GIORNI_INDIETRO));
   const recente = r => String(r.creata || '').slice(0, 10) >= limite;
   const vecchie = righe.filter(r => !recente(r));
+  const daTesserare = r => r.tipo_modulo === 'maggiorenne' || r.tipo_modulo === 'minorenne';
+  const quantiFasi = {
+    tess: righe.filter(daTesserare).length,
+    gia: righe.filter(r => !daTesserare(r)).length
+  };
   const viste = righe.filter(r => {
     if (!mostraVecchie && !recente(r)) return false;
+    if (fasiFiltro === 'tess' && !daTesserare(r)) return false;
+    if (fasiFiltro === 'gia' && daTesserare(r)) return false;
     if (!q) return true;
     const s = r.socio || {};
     return String(r.codice || '').toLowerCase().indexOf(q) >= 0 || String(s.cognome || '').toLowerCase().indexOf(q) >= 0 || String(s.nome || '').toLowerCase().indexOf(q) >= 0;
@@ -12418,7 +12513,19 @@ function PreiscrizioniPanel({
   }, STATI_PRE.map(x => /*#__PURE__*/React.createElement("option", {
     key: x[0],
     value: x[0]
-  }, x[1]))), /*#__PURE__*/React.createElement("label", {
+  }, x[1]))), /*#__PURE__*/React.createElement("div", {
+    className: "seg compact",
+    title: "La tessera FASI: chi dobbiamo tesserare noi e chi ce l'ha già con un'altra società"
+  }, /*#__PURE__*/React.createElement("button", {
+    className: fasiFiltro === '' ? 'on' : '',
+    onClick: () => setFasiFiltro('')
+  }, "Tutte"), /*#__PURE__*/React.createElement("button", {
+    className: fasiFiltro === 'tess' ? 'on' : '',
+    onClick: () => setFasiFiltro('tess')
+  }, "Da tesserare", quantiFasi.tess ? ' (' + quantiFasi.tess + ')' : ''), /*#__PURE__*/React.createElement("button", {
+    className: fasiFiltro === 'gia' ? 'on' : '',
+    onClick: () => setFasiFiltro('gia')
+  }, "Già FASI", quantiFasi.gia ? ' (' + quantiFasi.gia + ')' : '')), /*#__PURE__*/React.createElement("label", {
     className: "tiny muted",
     style: {
       display: 'inline-flex',
@@ -16249,6 +16356,475 @@ function WeekendPanel({
 }
 
 /* ============================ Courses panel ============================ */
+/* ---- Cicli di scuole e centri estivi ----
+   Una scuola viene più volte, con più classi, e ogni classe ha le sue
+   giornate, i suoi orari e i suoi istruttori; dentro la stessa classe si
+   possono dividere le ore fra istruttori diversi (le «fasce»).
+   Qui si scrive tutto una volta sola e l'app crea le giornate: ognuna resta
+   una riga normale, che si corregge o si toglie da sola. */
+
+/* acceso/spento in una lista (ogni pannello ha il suo, qui serve anche a noi) */
+const dentroFuori = (arr, id) => (arr || []).includes(id) ? arr.filter(x => x !== id) : [...(arr || []), id];
+const GIORNI_SETT = [['Lun', 0], ['Mar', 1], ['Mer', 2], ['Gio', 3], ['Ven', 4], ['Sab', 5], ['Dom', 6]];
+
+/* le ore di una giornata: se è divisa in fasce vale la somma delle fasce */
+function oreCorso(g) {
+  const conta = (a, b) => {
+    if (!a || !b) return 0;
+    const [h1, m1] = String(a).split(':').map(Number);
+    const [h2, m2] = String(b).split(':').map(Number);
+    return Math.max(0, (h2 * 60 + (m2 || 0) - h1 * 60 - (m1 || 0)) / 60);
+  };
+  const f = Array.isArray(g.fasce) ? g.fasce.filter(x => x && x.start && x.end) : [];
+  if (f.length) return f.reduce((s, x) => s + conta(x.start, x.end), 0);
+  return conta(g.start, g.end);
+}
+
+/* le fasce di una giornata: orari e istruttori diversi dentro la stessa classe */
+function FasceCorso({
+  item,
+  collabs,
+  setC,
+  canEdit
+}) {
+  const fasce = Array.isArray(item.fasce) ? item.fasce : [];
+  const cambia = (fid, patch) => setC(item.id, {
+    fasce: fasce.map(f => f.id === fid ? {
+      ...f,
+      ...patch
+    } : f)
+  });
+  const aggiungi = () => setC(item.id, {
+    fasce: fasce.concat([{
+      id: uid(),
+      start: fasce.length ? fasce[fasce.length - 1].end : item.start,
+      end: item.end,
+      collabIds: [...(item.collabIds || [])]
+    }])
+  });
+  const togli = fid => setC(item.id, {
+    fasce: fasce.filter(f => f.id !== fid)
+  });
+  if (!canEdit && !fasce.length) return null;
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      flexBasis: '100%',
+      marginTop: 4
+    }
+  }, fasce.map(f => /*#__PURE__*/React.createElement("div", {
+    key: f.id,
+    className: "lesson-row",
+    style: {
+      gap: 6,
+      flexWrap: 'wrap',
+      marginBottom: 4,
+      paddingLeft: 10
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted"
+  }, "dalle"), /*#__PURE__*/React.createElement("input", {
+    type: "time",
+    className: "txt",
+    style: {
+      width: 92
+    },
+    disabled: !canEdit,
+    value: f.start || '',
+    onChange: e => cambia(f.id, {
+      start: e.target.value
+    })
+  }), /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted"
+  }, "alle"), /*#__PURE__*/React.createElement("input", {
+    type: "time",
+    className: "txt",
+    style: {
+      width: 92
+    },
+    disabled: !canEdit,
+    value: f.end || '',
+    onChange: e => cambia(f.id, {
+      end: e.target.value
+    })
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "prog-collabs",
+    style: {
+      margin: 0
+    }
+  }, collabs.map(cl => /*#__PURE__*/React.createElement("button", {
+    key: cl.id,
+    className: 'mini-chip' + ((f.collabIds || []).includes(cl.id) ? ' on' : ''),
+    disabled: !canEdit,
+    onClick: () => cambia(f.id, {
+      collabIds: dentroFuori(f.collabIds || [], cl.id)
+    })
+  }, cl.name))), /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted mono"
+  }, fmtH(oreCorso({
+    start: f.start,
+    end: f.end
+  }))), canEdit && /*#__PURE__*/React.createElement("button", {
+    className: "iconbtn del",
+    title: "Togli questa fascia",
+    onClick: () => togli(f.id)
+  }, I.trash))), canEdit && /*#__PURE__*/React.createElement("button", {
+    className: "btn sm",
+    style: {
+      marginLeft: 10
+    },
+    onClick: aggiungi
+  }, I.plus, " ", fasce.length ? 'Un’altra fascia' : 'Dividi le ore fra istruttori diversi'), fasce.length > 0 && /*#__PURE__*/React.createElement("div", {
+    className: "tiny muted",
+    style: {
+      marginTop: 3,
+      paddingLeft: 10
+    }
+  }, "Con le fasce le ore della giornata sono quelle qui sopra: l’orario della riga serve solo da promemoria."));
+}
+
+/* il riquadro che crea il ciclo */
+function CicloScuole({
+  collabs,
+  onCrea,
+  apri,
+  setApri
+}) {
+  const [scuola, setScuola] = useState({
+    nome: '',
+    kind: 'scuola',
+    from: '',
+    to: ''
+  });
+  const [classi, setClassi] = useState([{
+    id: uid(),
+    nome: '',
+    days: [0, 1, 2, 3, 4],
+    start: '09:00',
+    end: '12:00',
+    collabIds: [],
+    fasce: []
+  }]);
+  const setCl = (cid, patch) => setClassi(l => l.map(c => c.id === cid ? {
+    ...c,
+    ...patch
+  } : c));
+  const aggiungiClasse = () => setClassi(l => l.concat([{
+    id: uid(),
+    nome: '',
+    days: l.length ? [...l[l.length - 1].days] : [0, 1, 2, 3, 4],
+    start: '09:00',
+    end: '12:00',
+    collabIds: [],
+    fasce: []
+  }]));
+  const togliClasse = cid => setClassi(l => l.length > 1 ? l.filter(c => c.id !== cid) : l);
+
+  /* le fasce di una classe, da ripetere su tutte le sue giornate */
+  const setFascia = (cid, fid, patch) => setCl(cid, {
+    fasce: (classi.find(c => c.id === cid).fasce || []).map(f => f.id === fid ? {
+      ...f,
+      ...patch
+    } : f)
+  });
+  const aggiungiFascia = cid => {
+    const c = classi.find(x => x.id === cid);
+    const f = c.fasce || [];
+    setCl(cid, {
+      fasce: f.concat([{
+        id: uid(),
+        start: f.length ? f[f.length - 1].end : c.start,
+        end: c.end,
+        collabIds: [...(c.collabIds || [])]
+      }])
+    });
+  };
+  const togliFascia = (cid, fid) => setCl(cid, {
+    fasce: (classi.find(c => c.id === cid).fasce || []).filter(f => f.id !== fid)
+  });
+
+  /* le date di una classe dentro il periodo della scuola */
+  const dateDi = c => {
+    const out = [];
+    if (!scuola.from || !scuola.to) return out;
+    let d = parseISO(scuola.from);
+    const fine = parseISO(scuola.to);
+    let giri = 0;
+    while (d <= fine && giri < 400) {
+      if ((c.days || []).indexOf((d.getDay() + 6) % 7) >= 0) out.push(isoOf(d));
+      d = addDays(d, 1);
+      giri++;
+    }
+    return out;
+  };
+  const quante = classi.reduce((s, c) => s + dateDi(c).length, 0);
+  const pronto = !!scuola.nome.trim() && !!scuola.from && !!scuola.to && quante > 0;
+  const crea = () => {
+    if (!pronto) return;
+    const cid = uid();
+    const righe = [];
+    classi.forEach(c => {
+      dateDi(c).forEach(dt => {
+        righe.push({
+          id: uid(),
+          date: dt,
+          kind: scuola.kind,
+          name: scuola.nome.trim(),
+          classe: String(c.nome || '').trim(),
+          collabIds: [...(c.collabIds || [])],
+          start: c.start,
+          end: c.end,
+          fasce: (c.fasce || []).map(f => ({
+            id: uid(),
+            start: f.start,
+            end: f.end,
+            collabIds: [...(f.collabIds || [])]
+          })),
+          cicloId: cid
+        });
+      });
+    });
+    onCrea(righe);
+    setScuola({
+      nome: '',
+      kind: scuola.kind,
+      from: '',
+      to: ''
+    });
+    setClassi([{
+      id: uid(),
+      nome: '',
+      days: [0, 1, 2, 3, 4],
+      start: '09:00',
+      end: '12:00',
+      collabIds: [],
+      fasce: []
+    }]);
+    if (setApri) setApri(false);
+  };
+  return /*#__PURE__*/React.createElement("div", {
+    className: "years-box",
+    style: {
+      marginTop: 10
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    className: "years-head",
+    onClick: () => setApri(!apri)
+  }, /*#__PURE__*/React.createElement("span", null, "Crea un ciclo"), /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted"
+  }, "una scuola con le sue classi, giornata per giornata")), apri && /*#__PURE__*/React.createElement("div", {
+    className: "years-body"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "field-label",
+    style: {
+      marginTop: 0
+    }
+  }, "1 · La scuola"), /*#__PURE__*/React.createElement("div", {
+    className: "lesson-row",
+    style: {
+      gap: 8,
+      flexWrap: 'wrap'
+    }
+  }, /*#__PURE__*/React.createElement("select", {
+    className: "we-sel narrow",
+    style: {
+      width: 130
+    },
+    value: scuola.kind,
+    onChange: e => setScuola({
+      ...scuola,
+      kind: e.target.value
+    })
+  }, /*#__PURE__*/React.createElement("option", {
+    value: "scuola"
+  }, "Scuola"), /*#__PURE__*/React.createElement("option", {
+    value: "centro"
+  }, "Centro estivo")), /*#__PURE__*/React.createElement("input", {
+    className: "txt",
+    style: {
+      flex: 1,
+      minWidth: 180
+    },
+    placeholder: "Nome della scuola",
+    value: scuola.nome,
+    onChange: e => setScuola({
+      ...scuola,
+      nome: e.target.value
+    })
+  }), /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted"
+  }, "dal"), /*#__PURE__*/React.createElement("input", {
+    type: "date",
+    className: "txt",
+    style: {
+      width: 150
+    },
+    value: scuola.from,
+    onChange: e => setScuola({
+      ...scuola,
+      from: e.target.value
+    })
+  }), /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted"
+  }, "al"), /*#__PURE__*/React.createElement("input", {
+    type: "date",
+    className: "txt",
+    style: {
+      width: 150
+    },
+    value: scuola.to,
+    onChange: e => setScuola({
+      ...scuola,
+      to: e.target.value
+    })
+  })), /*#__PURE__*/React.createElement("div", {
+    className: "field-label"
+  }, "2 · Le classi"), /*#__PURE__*/React.createElement("div", {
+    className: "tiny muted",
+    style: {
+      marginBottom: 6
+    }
+  }, "Ogni classe ha i suoi giorni, il suo orario e i suoi istruttori. Se dentro una classe le ore si dividono fra istruttori diversi, aggiungi le fasce."), classi.map((c, i) => /*#__PURE__*/React.createElement("div", {
+    key: c.id,
+    className: "years-box",
+    style: {
+      marginBottom: 8
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "years-body"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "lesson-row",
+    style: {
+      gap: 8,
+      flexWrap: 'wrap'
+    }
+  }, /*#__PURE__*/React.createElement("input", {
+    className: "txt",
+    style: {
+      width: 150
+    },
+    placeholder: 'Classe ' + (i + 1) + ' (es. 3ª A)',
+    value: c.nome,
+    onChange: e => setCl(c.id, {
+      nome: e.target.value
+    })
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "seg compact"
+  }, GIORNI_SETT.map(([lbl, n]) => /*#__PURE__*/React.createElement("button", {
+    key: n,
+    className: (c.days || []).indexOf(n) >= 0 ? 'on' : '',
+    onClick: () => setCl(c.id, {
+      days: dentroFuori(c.days || [], n)
+    })
+  }, lbl))), /*#__PURE__*/React.createElement("input", {
+    type: "time",
+    className: "txt",
+    style: {
+      width: 92
+    },
+    value: c.start,
+    onChange: e => setCl(c.id, {
+      start: e.target.value
+    })
+  }), /*#__PURE__*/React.createElement("input", {
+    type: "time",
+    className: "txt",
+    style: {
+      width: 92
+    },
+    value: c.end,
+    onChange: e => setCl(c.id, {
+      end: e.target.value
+    })
+  }), /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted mono"
+  }, dateDi(c).length, " giornate"), classi.length > 1 && /*#__PURE__*/React.createElement("button", {
+    className: "iconbtn del",
+    title: "Togli questa classe",
+    onClick: () => togliClasse(c.id)
+  }, I.trash)), /*#__PURE__*/React.createElement("div", {
+    className: "prog-collabs",
+    style: {
+      margin: '6px 0 0'
+    }
+  }, collabs.map(cl => /*#__PURE__*/React.createElement("button", {
+    key: cl.id,
+    className: 'mini-chip' + ((c.collabIds || []).includes(cl.id) ? ' on' : ''),
+    onClick: () => setCl(c.id, {
+      collabIds: dentroFuori(c.collabIds || [], cl.id)
+    })
+  }, cl.name))), (c.fasce || []).map(f => /*#__PURE__*/React.createElement("div", {
+    key: f.id,
+    className: "lesson-row",
+    style: {
+      gap: 6,
+      flexWrap: 'wrap',
+      marginTop: 6,
+      paddingLeft: 10
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted"
+  }, "dalle"), /*#__PURE__*/React.createElement("input", {
+    type: "time",
+    className: "txt",
+    style: {
+      width: 92
+    },
+    value: f.start || '',
+    onChange: e => setFascia(c.id, f.id, {
+      start: e.target.value
+    })
+  }), /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted"
+  }, "alle"), /*#__PURE__*/React.createElement("input", {
+    type: "time",
+    className: "txt",
+    style: {
+      width: 92
+    },
+    value: f.end || '',
+    onChange: e => setFascia(c.id, f.id, {
+      end: e.target.value
+    })
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "prog-collabs",
+    style: {
+      margin: 0
+    }
+  }, collabs.map(cl => /*#__PURE__*/React.createElement("button", {
+    key: cl.id,
+    className: 'mini-chip' + ((f.collabIds || []).includes(cl.id) ? ' on' : ''),
+    onClick: () => setFascia(c.id, f.id, {
+      collabIds: dentroFuori(f.collabIds || [], cl.id)
+    })
+  }, cl.name))), /*#__PURE__*/React.createElement("button", {
+    className: "iconbtn del",
+    title: "Togli questa fascia",
+    onClick: () => togliFascia(c.id, f.id)
+  }, I.trash))), /*#__PURE__*/React.createElement("button", {
+    className: "btn sm",
+    style: {
+      marginTop: 6
+    },
+    onClick: () => aggiungiFascia(c.id)
+  }, I.plus, " ", (c.fasce || []).length ? 'Un’altra fascia' : 'Istruttori diversi in ore diverse')))), /*#__PURE__*/React.createElement("button", {
+    className: "btn sm",
+    onClick: aggiungiClasse
+  }, I.plus, " Un’altra classe"), /*#__PURE__*/React.createElement("div", {
+    className: "lesson-row",
+    style: {
+      gap: 8,
+      marginTop: 12,
+      flexWrap: 'wrap'
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    className: "btn primary",
+    disabled: !pronto,
+    onClick: crea
+  }, "Crea le giornate"), /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted"
+  }, pronto ? 'Ne crea ' + quante + ' in tutto (' + classi.map(c => (c.nome.trim() || 'classe') + ': ' + dateDi(c).length).join(', ') + '). Ognuna resta una riga normale.' : 'Servono il nome della scuola, il periodo e almeno un giorno della settimana.'))));
+}
+
 function CoursesPanel({
   data,
   upd,
@@ -16274,13 +16850,8 @@ function CoursesPanel({
     const c = collabs.find(x => x.id === id);
     return c ? c.name : '';
   };
-  const hoursOf = g => {
-    if (!g.start || !g.end) return 0;
-    const s = g.start.split(':').map(Number),
-      e = g.end.split(':').map(Number);
-    const d = e[0] * 60 + e[1] - (s[0] * 60 + s[1]);
-    return d > 0 ? d / 60 : 0;
-  };
+  /* se la giornata è divisa in fasce, le ore sono la somma delle fasce */
+  const hoursOf = g => oreCorso(g);
   /* costo di un turno: somma delle tariffe dei collaboratori assegnati */
   const rateOf = g => (g.collabIds || []).reduce((s, cid) => s + rateForCollab(cid), 0);
   const add = () => {
@@ -16333,11 +16904,13 @@ function CoursesPanel({
         name: g.name,
         kind: g.kind,
         quante: 0,
+        classi: [],
         dal: g.date,
         al: g.date
       };
       const x = m[g.cicloId];
       x.quante++;
+      if (g.classe && x.classi.indexOf(g.classe) === -1) x.classi.push(g.classe);
       if (g.date < x.dal) x.dal = g.date;
       if (g.date > x.al) x.al = g.date;
     });
@@ -16356,6 +16929,13 @@ function CoursesPanel({
       giri++;
     }
     return out;
+  };
+  /* le righe arrivano già pronte dal riquadro «Crea un ciclo» */
+  const creaCicloScuole = righe => {
+    if (!righe || !righe.length) return;
+    upd(nd => {
+      nd.courses = [...(nd.courses || []), ...righe];
+    });
   };
   const creaCiclo = () => {
     const date = giornateDelCiclo();
@@ -16469,6 +17049,17 @@ function CoursesPanel({
       onChange: e => setC(cItem.id, {
         name: e.target.value
       })
+    }), /*#__PURE__*/React.createElement("input", {
+      className: "txt",
+      style: {
+        width: 110
+      },
+      placeholder: "Classe",
+      title: "La classe, per le scuole che vengono con pi\u00f9 classi",
+      value: cItem.classe || '',
+      onChange: e => setC(cItem.id, {
+        classe: e.target.value
+      })
     }), /*#__PURE__*/React.createElement("div", {
       className: "prog-collabs",
       style: {
@@ -16508,11 +17099,16 @@ function CoursesPanel({
       className: "iconbtn del",
       title: "Rimuovi",
       onClick: () => removeC(cItem.id)
-    }, I.trash)) : /*#__PURE__*/React.createElement("div", {
+    }, I.trash), /*#__PURE__*/React.createElement(FasceCorso, {
+      item: cItem,
+      collabs: collabs,
+      setC: setC,
+      canEdit: canEdit
+    })) : /*#__PURE__*/React.createElement("div", {
       className: "we-ro tiny"
     }, /*#__PURE__*/React.createElement("span", {
       className: "course-kind"
-    }, cItem.kind === 'centro' ? 'Centro estivo' : 'Scuola'), " ", /*#__PURE__*/React.createElement("b", null, cItem.name), (cItem.collabIds || []).length > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, " · ", cItem.collabIds.map(collName).filter(Boolean).join(', ')), " · ", cItem.start, "–", cItem.end, " (", fmtH(h), ")"));
+    }, cItem.kind === 'centro' ? 'Centro estivo' : 'Scuola'), " ", /*#__PURE__*/React.createElement("b", null, cItem.name), cItem.classe ? ' \u00b7 ' + cItem.classe : '', (cItem.collabIds || []).length > 0 && /*#__PURE__*/React.createElement(React.Fragment, null, " · ", cItem.collabIds.map(collName).filter(Boolean).join(', ')), " · ", cItem.start, "–", cItem.end, " (", fmtH(h), ")"));
   }))), canEdit && /*#__PURE__*/React.createElement("div", {
     className: "course-add"
   }, /*#__PURE__*/React.createElement("div", {
@@ -16597,147 +17193,17 @@ function CoursesPanel({
     className: "btn sm primary",
     disabled: !entry.date || !entry.name.trim(),
     onClick: add
-  }, I.plus, " Aggiungi")), canEdit && /*#__PURE__*/React.createElement("div", {
+  }, I.plus, " Aggiungi")), canEdit && /*#__PURE__*/React.createElement(CicloScuole, {
+    collabs: collabs,
+    apri: cicloOpen,
+    setApri: setCicloOpen,
+    onCrea: creaCicloScuole
+  }), canEdit && /*#__PURE__*/React.createElement("div", {
     className: "years-box",
     style: {
-      marginTop: 12
+      marginTop: 10
     }
-  }, /*#__PURE__*/React.createElement("button", {
-    className: "years-head",
-    onClick: () => setCicloOpen(!cicloOpen)
-  }, /*#__PURE__*/React.createElement("span", null, "Crea un ciclo"), /*#__PURE__*/React.createElement("span", {
-    className: "tiny muted"
-  }, "una scuola o un centro estivo che torna per pi\u00f9 giornate")), cicloOpen && /*#__PURE__*/React.createElement("div", {
-    className: "years-body"
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "lesson-row",
-    style: {
-      flexWrap: 'wrap',
-      gap: 8
-    }
-  }, /*#__PURE__*/React.createElement("select", {
-    className: "we-sel narrow",
-    value: ciclo.kind,
-    onChange: e => setCiclo({
-      ...ciclo,
-      kind: e.target.value
-    })
-  }, /*#__PURE__*/React.createElement("option", {
-    value: "scuola"
-  }, "Scuola"), /*#__PURE__*/React.createElement("option", {
-    value: "estivo"
-  }, "Centro estivo")), /*#__PURE__*/React.createElement("input", {
-    className: "txt",
-    style: {
-      flex: 1,
-      minWidth: 170
-    },
-    placeholder: "Nome del ciclo (es. Scuola Dante 3\u00aaB)",
-    value: ciclo.name,
-    onChange: e => setCiclo({
-      ...ciclo,
-      name: e.target.value
-    })
-  })), /*#__PURE__*/React.createElement("div", {
-    className: "lesson-row",
-    style: {
-      flexWrap: 'wrap',
-      gap: 8,
-      marginTop: 8
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    className: "tiny muted"
-  }, "dal"), /*#__PURE__*/React.createElement("input", {
-    className: "txt",
-    type: "date",
-    style: {
-      width: 150
-    },
-    value: ciclo.from,
-    onChange: e => setCiclo({
-      ...ciclo,
-      from: e.target.value
-    })
-  }), /*#__PURE__*/React.createElement("span", {
-    className: "tiny muted"
-  }, "al"), /*#__PURE__*/React.createElement("input", {
-    className: "txt",
-    type: "date",
-    style: {
-      width: 150
-    },
-    value: ciclo.to,
-    onChange: e => setCiclo({
-      ...ciclo,
-      to: e.target.value
-    })
-  }), /*#__PURE__*/React.createElement("input", {
-    className: "txt",
-    type: "time",
-    style: {
-      width: 110
-    },
-    value: ciclo.start,
-    onChange: e => setCiclo({
-      ...ciclo,
-      start: e.target.value
-    })
-  }), /*#__PURE__*/React.createElement("span", {
-    className: "tiny muted"
-  }, "\u2013"), /*#__PURE__*/React.createElement("input", {
-    className: "txt",
-    type: "time",
-    style: {
-      width: 110
-    },
-    value: ciclo.end,
-    onChange: e => setCiclo({
-      ...ciclo,
-      end: e.target.value
-    })
-  })), /*#__PURE__*/React.createElement("div", {
-    className: "day-chips",
-    style: {
-      marginTop: 8
-    }
-  }, DAYS.map((d, i) => /*#__PURE__*/React.createElement("button", {
-    key: i,
-    className: 'mini-chip' + (ciclo.days.indexOf(i) >= 0 ? ' on' : ''),
-    onClick: () => setCiclo({
-      ...ciclo,
-      days: ciclo.days.indexOf(i) >= 0 ? ciclo.days.filter(x => x !== i) : [...ciclo.days, i]
-    })
-  }, d))), /*#__PURE__*/React.createElement("div", {
-    className: "prog-collabs",
-    style: {
-      marginTop: 8
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    className: "tiny muted",
-    style: {
-      marginRight: 4
-    }
-  }, "Chi c\u2019\u00e8:"), collabs.map(cl => /*#__PURE__*/React.createElement("button", {
-    key: cl.id,
-    className: 'mini-chip' + (ciclo.collabIds.indexOf(cl.id) >= 0 ? ' on' : ''),
-    onClick: () => setCiclo({
-      ...ciclo,
-      collabIds: toggleIn(ciclo.collabIds, cl.id)
-    })
-  }, cl.name))), /*#__PURE__*/React.createElement("div", {
-    className: "lesson-row",
-    style: {
-      marginTop: 10,
-      gap: 8,
-      alignItems: 'center'
-    }
-  }, /*#__PURE__*/React.createElement("button", {
-    className: "btn sm primary",
-    disabled: !giornateDelCiclo().length,
-    onClick: creaCiclo
-  }, I.plus, " Crea le giornate"), /*#__PURE__*/React.createElement("span", {
-    className: "tiny muted"
-  }, giornateDelCiclo().length ? 'Ne crea ' + giornateDelCiclo().length + '. Ognuna resta una riga normale: si corregge o si toglie da sola col cestino.' : 'Scrivi nome, periodo e giorni della settimana.'))), cicliEsistenti.length > 0 && /*#__PURE__*/React.createElement("div", {
+  }, cicliEsistenti.length > 0 && /*#__PURE__*/React.createElement("div", {
     className: "years-body"
   }, /*#__PURE__*/React.createElement("div", {
     className: "field-label"
@@ -16753,7 +17219,7 @@ function CoursesPanel({
     className: "tiny muted"
   }, x.kind === 'estivo' ? 'centro estivo' : 'scuola'), /*#__PURE__*/React.createElement("span", {
     className: "tiny muted"
-  }, x.quante, x.quante === 1 ? ' giornata' : ' giornate', " \u00b7 ", parseISO(x.dal).toLocaleDateString('it-IT'), " \u2013 ", parseISO(x.al).toLocaleDateString('it-IT')), canEdit && /*#__PURE__*/React.createElement("button", {
+  }, x.quante, x.quante === 1 ? ' giornata' : ' giornate', (x.classi || []).length ? ' \u00b7 ' + x.classi.length + (x.classi.length === 1 ? ' classe (' : ' classi (') + x.classi.join(', ') + ')' : '', " \u00b7 ", parseISO(x.dal).toLocaleDateString('it-IT'), " \u2013 ", parseISO(x.al).toLocaleDateString('it-IT')), canEdit && /*#__PURE__*/React.createElement("button", {
     className: "iconbtn del",
     title: "Togli tutte le giornate di questo ciclo",
     onClick: () => togliCiclo(x.id)
@@ -22025,8 +22491,15 @@ function TrackingPanel({
       }];
       return;
     }
-    const pulOccupata = dataPul !== pul.date && (nd.cleanShifts || []).some(x => x.id !== pul.id && x.date === dataPul && x.collabId === altro);
-    const nuovaData = dataPul !== pul.date && !pulOccupata && !occupata ? dataPul : pul.date;
+    /* nel giorno d'arrivo puo' esserci gia' un turno della stessa persona,
+       rimasto li' da un giro precedente: se e' un turno della coppia e non ha
+       lavori segnati lo tolgo, cosi' le ore si spostano davvero invece di
+       restare nel giorno sbagliato */
+    const doppio = (nd.cleanShifts || []).find(x => x.id !== pul.id && x.date === dataPul && x.collabId === altro);
+    const doppioVia = !!doppio && !((doppio.tasks || []).length);
+    if (doppio && doppioVia) nd.cleanShifts = (nd.cleanShifts || []).filter(x => x.id !== doppio.id);
+    const bloccato = !!doppio && !doppioVia;
+    const nuovaData = dataPul !== pul.date && !bloccato && !occupata ? dataPul : pul.date;
     if (pul.collabId === altro && nuovaData === pul.date) return;
     nd.cleanShifts = (nd.cleanShifts || []).map(x => x.id === pul.id ? {
       ...x,
@@ -22035,6 +22508,34 @@ function TrackingPanel({
       pairTrack: t.id
     } : x);
   };
+  /* dove dovrebbe stare il turno di lavaggio e pulizie di quella settimana:
+     dall'altro della coppia, nel giorno che ha nel ciclo */
+  const coppiaAposto = t => {
+    const peers = coppiaDi(t);
+    if (peers.length !== 2) return null;
+    const pul = pulizieDi(data.cleanShifts, t, peers);
+    if (!pul) return null;
+    const chi = (rowsOf(t)[0] || {}).collabIds || [];
+    const tracc = chi.find(id => peers.indexOf(id) !== -1);
+    if (!tracc) return null;
+    const i = peers.indexOf(tracc);
+    const gg = giorniCoppia(t);
+    const lun = mondayOf(parseISO(t.date));
+    return {
+      pul,
+      chi: peers[1 - i],
+      data: isoOf(addDays(lun, gg[1 - i])),
+      ok: pul.collabId === peers[1 - i] && pul.date === isoOf(addDays(lun, gg[1 - i]))
+    };
+  };
+  /* rimette il turno di pulizie dove dice la regola, senza toccare altro */
+  const sistemaCoppia = tid => upd(nd => {
+    const t = (nd.trackings || []).find(x => x.id === tid);
+    if (!t) return;
+    const peers = coppiaDi(t);
+    const chi = ((rowsOf(t)[0] || {}).collabIds || []).find(id => peers.indexOf(id) !== -1);
+    if (chi) scambiaRuoli(nd, tid, [chi]);
+  });
   const setTrackRow = (tid, rid, patch) => upd(nd => {
     nd.trackings = (nd.trackings || []).map(t => t.id !== tid ? t : {
       ...t,
@@ -23268,8 +23769,10 @@ function TrackingPanel({
       if (peers.length !== 2) return null;
       const pul = pulizieDi(data.cleanShifts, t, peers);
       if (!pul) return null;
+      const ctrl = coppiaAposto(t);
+      const storto = ctrl && !ctrl.ok;
       return /*#__PURE__*/React.createElement("div", {
-        className: "tiny muted",
+        className: storto ? "tiny warn-txt" : "tiny muted",
         style: {
           marginTop: 3
         },
@@ -23277,7 +23780,18 @@ function TrackingPanel({
       }, "pulizie: ", /*#__PURE__*/React.createElement("b", null, collName(pul.collabId) || '\u2014'), " \u00b7 ", DAYS_SHORT[(parseISO(pul.date).getDay() + 6) % 7], " ", parseISO(pul.date).toLocaleDateString('it-IT', {
         day: 'numeric',
         month: 'short'
-      }));
+      }), storto && /*#__PURE__*/React.createElement(React.Fragment, null, " \u00b7 dovrebbero essere di ", /*#__PURE__*/React.createElement("b", null, collName(ctrl.chi) || '\u2014'), " ", DAYS_SHORT[(parseISO(ctrl.data).getDay() + 6) % 7], " ", parseISO(ctrl.data).toLocaleDateString('it-IT', {
+        day: 'numeric',
+        month: 'short'
+      }), " ", /*#__PURE__*/React.createElement("button", {
+        className: "btn sm",
+        style: {
+          padding: '1px 7px',
+          marginLeft: 4
+        },
+        onClick: () => sistemaCoppia(t.id),
+        title: "Rimette il turno di lavaggio prese e pulizie dalla persona giusta, nel suo giorno"
+      }, "sistema")));
     })(), /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'flex',
