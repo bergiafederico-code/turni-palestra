@@ -401,6 +401,32 @@ table.isc input.txt{padding:5px 8px;font-size:12.5px;}
 table.isc th.nm,table.isc td.nm{min-width:150px;}
 .lbl-pass{display:inline-flex;gap:5px;align-items:center;margin-left:12px;font-weight:400;text-transform:none;letter-spacing:0;}
 .undo-pair{display:inline-flex;gap:4px;}
+/* logo in alto, pulsanti delle sedi nel mezzo giusto della pagina */
+.scelta-sede{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;padding:clamp(28px,6vh,64px) 16px 24px;text-align:center;}
+.scelta-testa{display:flex;flex-direction:column;align-items:center;gap:14px;}
+.scelta-logo{color:var(--ink);}
+.scelta-logo svg{max-width:min(78vw,340px);height:auto;}
+.scelta-testa h1{margin:0;font-size:30px;letter-spacing:-.02em;}
+.scelta-centro{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;width:100%;}
+.scelta-invito{font-size:15px;color:var(--muted);letter-spacing:.02em;}
+.scelta-sedi{display:flex;flex-wrap:wrap;justify-content:center;gap:18px;width:100%;max-width:640px;}
+.sede-card.sede-big{display:block;text-align:center;align-items:center;gap:0;flex:1 1 230px;max-width:290px;padding:34px 24px;border:1px solid var(--line-2);border-radius:18px;background:var(--surface);font:inherit;font-size:23px;font-weight:700;letter-spacing:-.01em;color:var(--ink);cursor:pointer;box-shadow:var(--shadow);transition:border-color .15s,box-shadow .15s,transform .15s;}
+.sede-card.sede-big:hover{border-color:var(--accent);color:var(--accent-ink);box-shadow:0 8px 26px rgba(22,26,34,.10);transform:translateY(-2px);}
+.sede-card.sede-big:active{transform:translateY(0);}
+.scelta-piede{margin-top:auto;}
+@media (max-width:560px){
+  .scelta-sede{padding:32px 16px 22px;}
+  .scelta-sedi{flex-direction:column;}
+  .sede-card.sede-big{flex:0 0 auto;max-width:none;width:100%;font-size:21px;padding:28px 20px;}
+  .scelta-testa h1{font-size:25px;}
+}
+/* schermi bassi (telefono girato): tutto in fila, senza sovrapposizioni */
+@media (max-height:640px){
+  .scelta-sede{flex-direction:column;justify-content:center;gap:20px;padding:24px 16px;}
+  .scelta-logo svg{max-width:min(50vw,200px);}
+  .scelta-testa h1{font-size:22px;}
+  .sede-card.sede-big{padding:22px 20px;font-size:20px;}
+}
 .sede-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;}
 .sede-card{display:flex;flex-direction:column;gap:4px;align-items:flex-start;padding:18px 20px;border:1px solid var(--line-2);border-radius:12px;background:#fff;cursor:pointer;font:inherit;text-align:left;}
 .sede-card:hover{border-color:var(--accent);box-shadow:0 2px 10px rgba(15,23,42,.06);}
@@ -1231,7 +1257,7 @@ function pushBackup(dataObj) {
 }
 /* numero di versione: compare accanto al titolo, serve a capire al volo se il
    file aperto e' quello aggiornato */
-const VERSIONE = 'v3.9';
+const VERSIONE = 'v4.1';
 const DEVICE_NAME_KEY = 'palestra_turni_device_name';
 const ME_KEY = 'palestra_turni_me'; // collaboratore di questo dispositivo, per la vista "i miei turni"
 const SOLOMIE_KEY = 'palestra_turni_solo_mie'; // interruttore fra i propri turni e tutti
@@ -7294,46 +7320,29 @@ function App() {
   }, "Torna a essere ", nomeProfilo(meReale, contenitore.comuni.collaborators || [], sedi || []) || 'te'));
   /* con piu' palestre si sceglie all'apertura quale aprire */
   if (!sedeId || !data) {
-    const conta = id => {
-      const st = (contenitore.stati || {})[id] || {};
-      const n = (st.programCourses || []).length + (st.groupCourses || []).length;
-      const p = (contenitore.comuni.collaborators || []).filter(x => inSede(x, id)).length;
-      return p + ' collaborator' + (p === 1 ? 'e' : 'i') + ' \u00b7 ' + n + ' cors' + (n === 1 ? 'o' : 'i');
-    };
+    /* la pagina d'ingresso: logo grande in alto e, al centro, un pulsante per
+       ogni sede. Niente conti di collaboratori e corsi: qui si sceglie e basta. */
     return /*#__PURE__*/React.createElement("div", {
-      className: "wrap"
+      className: "scelta-sede"
     }, /*#__PURE__*/React.createElement("div", {
-      className: "app-head"
+      className: "scelta-testa"
     }, /*#__PURE__*/React.createElement("div", {
-      className: "brand",
-      style: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 16
-      }
+      className: "scelta-logo"
     }, /*#__PURE__*/React.createElement(Logo, {
-      h: 68
-    }), /*#__PURE__*/React.createElement("div", {
-      className: "brand"
-    }, /*#__PURE__*/React.createElement("span", {
-      className: "eyebrow"
-    }, "Pianificazione turni \u00b7 Palestra \u00b7 ", VERSIONE), /*#__PURE__*/React.createElement("h1", null, "Turni & Attivit\u00e0")))), /*#__PURE__*/React.createElement("div", {
-      className: "panel"
+      h: 160
+    })), /*#__PURE__*/React.createElement("h1", null, "Turni & Attivit\u00e0")), /*#__PURE__*/React.createElement("div", {
+      className: "scelta-centro"
     }, /*#__PURE__*/React.createElement("div", {
-      className: "panel-head"
-    }, /*#__PURE__*/React.createElement("div", {
-      className: "panel-title"
-    }, "Scegli la sede")), /*#__PURE__*/React.createElement("div", {
-      className: "panel-body"
-    }, /*#__PURE__*/React.createElement("div", {
-      className: "sede-grid"
+      className: "scelta-invito"
+    }, "Scegli la sede"), /*#__PURE__*/React.createElement("div", {
+      className: "scelta-sedi"
     }, sedi.map(sx => /*#__PURE__*/React.createElement("button", {
       key: sx.id,
-      className: "sede-card",
+      className: "sede-card sede-big",
       onClick: () => apriSede(sx.id)
-    }, /*#__PURE__*/React.createElement("b", null, sx.nome), /*#__PURE__*/React.createElement("span", {
-      className: "tiny muted"
-    }, conta(sx.id))))))));
+    }, sx.nome)))), /*#__PURE__*/React.createElement("div", {
+      className: "scelta-piede tiny muted"
+    }, "Pianificazione turni \u00b7 Palestra \u00b7 ", VERSIONE));
   }
   /* al primo accesso si sceglie chi usa questo dispositivo: senza quello non si
      va avanti, e dopo si cambia solo dall'Area privata */
@@ -11074,7 +11083,7 @@ function PostiPanel({
     style: {
       marginBottom: 8
     }
-  }, "Il numero sulla riga del corso vale per tutte le sue giornate; quello sulla giornata vale solo per quella. Casella vuota = come il livello sopra. Zero = chiusa. Le giornate che hanno già raggiunto la capienza si chiudono da sole", pieni ? ' (adesso ' + pieni + ')' : '', ": per accettare lo stesso qualcuno, scrivi un numero su quella giornata."), prove.length === 0 ? /*#__PURE__*/React.createElement("div", {
+  }, "Il numero sulla riga del corso vale per tutte le sue giornate; quello sulla giornata vale solo per quella. L'agonismo non va sul sito: quelle prove le tiene la segreteria. Casella vuota = come il livello sopra. Zero = chiusa. Le giornate che hanno già raggiunto la capienza si chiudono da sole", pieni ? ' (adesso ' + pieni + ')' : '', ": per accettare lo stesso qualcuno, scrivi un numero su quella giornata."), prove.length === 0 ? /*#__PURE__*/React.createElement("div", {
     className: "empty"
   }, "Nessun turno nei prossimi giorni: i corsi ragazzi si creano nella pagina Corsi.") : /*#__PURE__*/React.createElement("div", {
     className: "roster-scroll"
@@ -12764,7 +12773,9 @@ function proveDisponibili({ data, actById, nomeSede, giorni }) {
   const oggi = new Date();
   const glob = globalCourseWeeks(data);
   (data.programCourses || []).forEach(co => {
-    if (co.category !== 'ragazzi' && co.category !== 'agonismo') return;
+    /* sul sito vanno solo le prove dei corsi ragazzi: quelle dell'agonismo le
+       tiene la segreteria, si concordano di persona */
+    if (co.category !== 'ragazzi') return;
     const gg = Array.isArray(co.days) ? co.days : co.day != null ? [co.day] : [];
     if (!gg.length || !co.activityId) return;
     const att = actById[co.activityId] || {};
