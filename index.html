@@ -179,6 +179,10 @@ input.rate{width:88px;text-align:right;font-family:'IBM Plex Mono',monospace;}
 .swatch-pop button{width:20px;height:20px;border-radius:5px;border:none;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12);}
 .muted{color:var(--muted);}
 .tiny{font-size:11.5px;}
+.rubrica-lista{position:absolute;z-index:40;left:0;right:0;top:100%;margin-top:2px;background:var(--card,#fff);border:1px solid var(--line,#e5e7eb);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.12);max-height:260px;overflow:auto;}
+.rubrica-voce{display:block;width:100%;text-align:left;padding:7px 9px;background:none;border:0;border-bottom:1px solid var(--line,#eee);cursor:pointer;font-size:13px;}
+.rubrica-voce:last-child{border-bottom:0;}
+.rubrica-voce:hover{background:var(--hover,#f3f4f6);}
 .warn-box{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;padding:10px 12px;border-radius:8px;font-size:12.5px;line-height:1.5;}
 .add-inline{display:flex;gap:8px;margin-top:12px;}
 .field-label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:14px 0 6px;}
@@ -1277,7 +1281,7 @@ function pushBackup(dataObj) {
 }
 /* numero di versione: compare accanto al titolo, serve a capire al volo se il
    file aperto e' quello aggiornato */
-const VERSIONE = 'v4.6';
+const VERSIONE = 'v4.7';
 const DEVICE_NAME_KEY = 'palestra_turni_device_name';
 const ME_KEY = 'palestra_turni_me'; // collaboratore di questo dispositivo, per la vista "i miei turni"
 const SOLOMIE_KEY = 'palestra_turni_solo_mie'; // interruttore fra i propri turni e tutti
@@ -4941,6 +4945,9 @@ function App() {
   const [nuovePren, setNuovePren] = useState(0);
   const [nuovePrenTipo, setNuovePrenTipo] = useState({});
   const [nuoveRich, setNuoveRich] = useState(0);
+  /* le iscrizioni arrivate dal sito, tenute pronte per quando si scrive un
+     nome in un corso: cosi' non si ribatte tutto a mano */
+  const [rubrica, setRubrica] = useState([]);
   const offInviate = () => {
     const o = data && data.settings && data.settings.offInviate;
     return o && typeof o === 'object' ? o : {};
@@ -4986,9 +4993,43 @@ function App() {
         quanti: righe.length
       };
     } catch (e) {
-      return {
+      /* il database rifiuta tutto il blocco anche se la riga sbagliata e' una
+         sola: riprovo tipo per tipo, cosi' le altre salgono lo stesso e posso
+         dire quale tipo non passa (di solito e' un SQL non ancora lanciato). */
+      const perTipo = {};
+      (righe || []).forEach(x => {
+        const t = x.tipo || 'prova';
+        (perTipo[t] = perTipo[t] || []).push(x);
+      });
+      const tipi = Object.keys(perTipo);
+      if (tipi.length < 2) return {
         ok: false,
         perche: e && e.message ? e.message : String(e)
+      };
+      const passate = [];
+      const falliti = [];
+      for (const t of tipi) {
+        try {
+          const r2 = await c.from('offerte_sito').upsert(perTipo[t], {
+            onConflict: 'id'
+          });
+          if (r2 && r2.error) throw r2.error;
+          perTipo[t].forEach(x => passate.push(x));
+        } catch (e2) {
+          falliti.push(t);
+        }
+      }
+      if (passate.length) segnaOff(passate, null);
+      const nomi = {
+        prova: 'prove dei corsi ragazzi',
+        corso: 'corsi adulti',
+        prima_volta: 'appuntamenti della prima volta'
+      };
+      const dettaglio = falliti.map(t => nomi[t] || t).join(' e ');
+      return {
+        ok: false,
+        quanti: passate.length,
+        perche: 'Il cloud ha rifiutato ' + dettaglio + '. ' + (falliti.indexOf('prima_volta') >= 0 ? 'Di solito vuol dire che su Supabase non \u00e8 ancora stato lanciato sql-7-prima-volta.sql. ' : '') + 'Il resto (' + passate.length + ') \u00e8 andato su lo stesso. Messaggio del cloud: ' + (e && e.message ? e.message : String(e))
       };
     }
   };
@@ -5281,6 +5322,37 @@ function App() {
       });
     });
   };
+  /* annullata o cancellata una prova, il ragazzo esce anche dal posto prova
+     del corso: altrimenti resterebbe segnato di la' senza prenotazione. */
+  const togliProvaDalCorso = (off, pr) => {
+    if (!pr) return;
+    const m = String((off || {}).id || pr.offerta_id || '').match(/^prova-(.+)-(\d{4}-\d{2}-\d{2})$/);
+    const idCorso = m ? m[1] : '';
+    const giorno = m ? m[2] : '';
+    const pezzi = String(pr.ragazzo || pr.nome || '').trim().split(/\s+/);
+    const nome = (pezzi.shift() || '').toLowerCase();
+    const cognome = pezzi.join(' ').toLowerCase();
+    const sua = x => !!x && (x.prenotazioneId === pr.id || !!giorno && x.date === giorno && String(x.firstName || '').toLowerCase() === nome && String(x.lastName || '').toLowerCase() === cognome && (!!x.daSito || !!x.prenotazioneId));
+    upd(nd => {
+      nd.programCourses = (nd.programCourses || []).map(co => {
+        if (idCorso && co.id !== idCorso) return co;
+        const t = co.trials || [];
+        if (!t.some(sua)) return co;
+        return {
+          ...co,
+          trials: t.map(x => sua(x) ? {
+            id: x.id,
+            firstName: '',
+            lastName: '',
+            phone: '',
+            birthYear: '',
+            date: '',
+            note: ''
+          } : x)
+        };
+      });
+    });
+  };
   /* le prenotazioni nuove, divise per tipo: così il numerino compare anche
      sulla sottovoce giusta (prove, primo ingresso, corsi adulti) */
   const contaNuovePren = async () => {
@@ -5310,7 +5382,7 @@ function App() {
       }
       const conta = {};
       righe.forEach(x => {
-        const t = tipi[x.offerta_id] || 'prova';
+        const t = tipoDalCodiceOfferta(x.offerta_id) || tipi[x.offerta_id] || 'prova';
         conta[t] = (conta[t] || 0) + 1;
       });
       setNuovePrenTipo(conta);
@@ -5354,6 +5426,74 @@ function App() {
       return {
         ok: true,
         righe: r && r.data ? r.data : []
+      };
+    } catch (e) {
+      return {
+        ok: false,
+        perche: e && e.message ? e.message : String(e)
+      };
+    }
+  };
+  /* l'elenco dei nomi arrivati dal sito: serve quando si iscrive qualcuno a un
+     corso, per non ribattere cognome, nome, data di nascita e contatti. Sono
+     dati personali: restano in memoria, non vengono salvati nel file. */
+  const caricaRubrica = async () => {
+    const r = await leggiPreiscrizioni({});
+    if (!r || !r.ok) return;
+    const out = [];
+    (r.righe || []).forEach(x => {
+      if (x.stato === 'annullata') return;
+      const s = x.socio || {};
+      const g = x.genitore || {};
+      const cognome = String(s.cognome || '').trim();
+      const nome = String(s.nome || '').trim();
+      if (!cognome && !nome) return;
+      out.push({
+        id: x.id,
+        codice: x.codice,
+        cognome,
+        nome,
+        nascita: String(s.nascita || '').slice(0, 10),
+        anno: String(s.nascita || '').slice(0, 4),
+        telefono: String(s.cell || g.cell || '').trim(),
+        email: String(s.email || g.email || '').trim().toLowerCase(),
+        genitore: ((g.cognome || '') + ' ' + (g.nome || '')).trim(),
+        minorenne: /^minorenne/.test(String(x.tipo_modulo || '')),
+        fasi: /fasi$/.test(String(x.tipo_modulo || '')),
+        stato: x.stato,
+        quando: String(x.creata || '').slice(0, 10)
+      });
+    });
+    setRubrica(out);
+  };
+  useEffect(() => {
+    if (!session) {
+      setRubrica([]);
+      return;
+    }
+    caricaRubrica();
+    const t = setInterval(caricaRubrica, 600000);
+    return () => clearInterval(t);
+  }, [session]);
+  /* la mail la manda il server dell'Area soci: l'app scrive la riga e il
+     server la prende. Cosi' non serve nessun programma di posta. */
+  const mandaMailBenvenuto = async m => {
+    const c = clientRef.current;
+    if (!c || !session) return {
+      ok: false,
+      perche: 'Serve il collegamento al cloud.'
+    };
+    try {
+      const r = await c.from('mail_da_mandare').insert([{
+        a: m.a,
+        nome: m.nome || '',
+        oggetto: m.oggetto || '',
+        testo: m.testo || '',
+        tipo: m.tipo || 'benvenuto_corso'
+      }]);
+      if (r && r.error) throw r.error;
+      return {
+        ok: true
       };
     } catch (e) {
       return {
@@ -7233,7 +7373,10 @@ function App() {
     try {
       if (calDaMandare.length && q.inviaCal) await q.inviaCal(calDaMandare);
       if (calDaTogliere.length && q.cancellaCal) await q.cancellaCal(calDaTogliere);
-      if (offDaMandare.length && q.inviaOff) await q.inviaOff(offDaMandare);
+      if (offDaMandare.length && q.inviaOff) {
+        const ro = await q.inviaOff(offDaMandare);
+        if (q.segnaErroreOff) q.segnaErroreOff(ro && ro.ok ? '' : (ro && ro.perche) || 'Il cloud non ha accettato gli appuntamenti.');
+      }
       if (offDaTogliere.length && q.cancellaOff) await q.cancellaOff(offDaTogliere);
       if (scaduti.length) q.upd(nd => {
         const via = {};
@@ -7549,6 +7692,17 @@ function App() {
     calInviati: calInviati(),
     inviaOff: inviaOfferte,
     cancellaOff: cancellaOfferte,
+    /* se il cloud rifiuta qualcosa resta scritto, cosi' in Posti per il sito
+       si vede invece di sparire in silenzio */
+    segnaErroreOff: perche => upd(nd => {
+      const prima = (nd.settings || {}).offErrore || '';
+      if (prima === (perche || '')) return;
+      nd.settings = {
+        ...nd.settings,
+        offErrore: perche || '',
+        offErroreAt: perche ? new Date().toISOString() : ''
+      };
+    }),
     offInviate: offInviate(),
     actById,
     upd
@@ -8720,9 +8874,27 @@ function App() {
          a forfait e si aggiungono in tutti e due i casi. */
       const forf = list.reduce((n, x) => n + (x.forfait ? x.pay : 0), 0);
       const fisso = fissoNelMese(cl, gridMonth) / (gridSumPeriod === 'month' ? 1 : nSettMese);
-      /* rimborso viaggio: una volta per ogni giornata lavorata nel periodo mostrato */
+      /* rimborso viaggio: una volta per ogni giornata lavorata nel periodo
+         mostrato. Una settimana puo' stare a cavallo di due mesi (il lunedi' a
+         novembre e il mercoledi' a dicembre): in quel caso vanno contate anche
+         le giornate dell'altro mese, altrimenti il viaggio risulta meno. */
       const date = Object.keys(ggDelMese[cl.id] || {});
-      const nGiorni = gridSumPeriod === 'month' ? date.length : gridWeekStart ? date.filter(x => x >= gridWeekStart && x <= isoOf(addDays(parseISO(gridWeekStart), 6))).length : date.length / (nSettMese || 1);
+      let nGiorni;
+      if (gridSumPeriod === 'month') nGiorni = date.length;else if (gridWeekStart) {
+        const fine = isoOf(addDays(parseISO(gridWeekStart), 6));
+        /* i mesi toccati dalla settimana, che possono essere due */
+        const mesi = [parseISO(gridWeekStart).getMonth(), parseISO(fine).getMonth()];
+        const altre = [];
+        mesi.forEach(m => {
+          if (m === gridMonth) return;
+          Object.keys(giornateMese(m)[cl.id] || {}).forEach(x => altre.push(x));
+        });
+        const dentro = {};
+        date.concat(altre).forEach(x => {
+          if (x >= gridWeekStart && x <= fine) dentro[x] = 1;
+        });
+        nGiorni = Object.keys(dentro).length;
+      } else nGiorni = date.length / (nSettMese || 1);
       const viaggio = (Number(cl.viaggio) || 0) * nGiorni;
       const real = (cl.payByHours ? cost - forf : fisso) + forf + viaggio;
       return {
@@ -8888,6 +9060,7 @@ function App() {
     cancellaRichiesta: cancellaRichiesta,
     leggiPostiLiberi: leggiPostiLiberi,
     segnaProva: provaNelCorso,
+    togliProva: togliProvaDalCorso,
     leggiRichieste: leggiRichieste,
     rispondi: rispondiRichiesta,
     onCambio: () => {
@@ -8928,6 +9101,10 @@ function App() {
   }), page === 'adulti' && /*#__PURE__*/React.createElement(CourseGroupPanel, {
     category: "adulti",
     title: "Corsi adulti",
+    rubrica: rubrica,
+    ricaricaRubrica: caricaRubrica,
+    mandaMail: mandaMailBenvenuto,
+    uidCloud: session && session.user ? session.user.id : '',
     data: data,
     upd: upd,
     collabs: byRole(collabs, 'istruttore'),
@@ -8937,6 +9114,10 @@ function App() {
     canIscritti: puoAdultiPropri,
     soloMiei: !puoAdulti && puoAdultiPropri && me && !ePostazione(me) ? me : null
   }), page === 'ragazzi' && /*#__PURE__*/React.createElement(CourseGroupPanel, {
+    rubrica: rubrica,
+    ricaricaRubrica: caricaRubrica,
+    mandaMail: mandaMailBenvenuto,
+    uidCloud: session && session.user ? session.user.id : '',
     category: "ragazzi",
     title: "Corsi ragazzi",
     mode: "recurring",
@@ -8948,6 +9129,10 @@ function App() {
     canEdit: unlocked,
     canIscritti: puoCorsi
   }), page === 'agonismo' && /*#__PURE__*/React.createElement(CourseGroupPanel, {
+    rubrica: rubrica,
+    ricaricaRubrica: caricaRubrica,
+    mandaMail: mandaMailBenvenuto,
+    uidCloud: session && session.user ? session.user.id : '',
     category: "agonismo",
     title: "Agonismo",
     mode: "recurring",
@@ -11098,7 +11283,24 @@ function PostiPanel({
     onClick: pubblica
   }, esito === 'in' ? 'Pubblico…' : 'Pubblica adesso'))), /*#__PURE__*/React.createElement("div", {
     className: "panel-body"
-  }, /*#__PURE__*/React.createElement("div", {
+  }, !!(data.settings || {}).offErrore && /*#__PURE__*/React.createElement("div", {
+    className: "warn-box",
+    style: {
+      marginBottom: 10
+    }
+  }, /*#__PURE__*/React.createElement("b", null, "Il cloud ha rifiutato qualcosa."), " ", (data.settings || {}).offErrore, canEdit && /*#__PURE__*/React.createElement("button", {
+    className: "btn sm",
+    style: {
+      marginLeft: 8
+    },
+    onClick: () => upd(nd => {
+      nd.settings = {
+        ...nd.settings,
+        offErrore: '',
+        offErroreAt: ''
+      };
+    })
+  }, "ho capito")), /*#__PURE__*/React.createElement("div", {
     className: "tiny muted",
     style: {
       marginBottom: 10
@@ -11362,7 +11564,12 @@ function PostiPanel({
     style: {
       marginBottom: 8
     }
-  }, "Appuntamenti gratuiti con un istruttore per chi non ha mai arrampicato. L'app li ricava dagli orari di apertura della sede, togliendo i corsi ragazzi e agonismo (con i minuti liberi prima), i giorni di chiusura e quello che spegni qui. Chi prenota dal sito arriva in Prenotazioni come «Prima volta»."), /*#__PURE__*/React.createElement("div", {
+  }, "Appuntamenti gratuiti con un istruttore per chi non ha mai arrampicato. L'app li ricava dagli orari di apertura della sede, togliendo i corsi ragazzi e agonismo (con i minuti liberi prima), i giorni di chiusura e quello che spegni qui. Chi prenota dal sito arriva in Prenotazioni come «Prima volta»."), !pv.acceso && /*#__PURE__*/React.createElement("div", {
+    className: "warn-box",
+    style: {
+      marginBottom: 10
+    }
+  }, /*#__PURE__*/React.createElement("b", null, "Spenti."), " Finché la spunta «accesi» è vuota, sul sito ", /*#__PURE__*/React.createElement("b", null, "non compare nessun appuntamento"), " della prima volta, e chi prenota lì non trova niente da scegliere. Accendila qui sotto."), /*#__PURE__*/React.createElement("div", {
     className: "years-box",
     style: {
       marginBottom: 10
@@ -11391,6 +11598,8 @@ function PostiPanel({
       pvAcceso: e.target.checked
     })
   }), /*#__PURE__*/React.createElement("b", null, "accesi")), /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted"
+  }, pv.acceso ? 'sul sito adesso ce ne sono ' + pvGiorni.reduce((s2, g) => s2 + (g.spento ? 0 : g.blocchi.filter(b => !b.spento).length), 0) : 'sul sito non ce n’è nessuno'), /*#__PURE__*/React.createElement("span", {
     className: "tiny muted"
   }, "blocchi da"), /*#__PURE__*/React.createElement("input", {
     className: "txt rate",
@@ -11611,6 +11820,7 @@ function PrenotazioniPanel({
   cancellaRichiesta,
   leggiPostiLiberi,
   segnaProva,
+  togliProva,
   leggiRichieste,
   rispondi,
   onCambio,
@@ -11677,11 +11887,14 @@ function PrenotazioniPanel({
     caricaRich();
   }, [cloudPronto, stato]);
   const offerta = id => offerte.find(o => o.id === id) || {};
-  /* il tipo della prenotazione: lo dice l'offerta a cui è legata. Se l'offerta
-     non c'è più, la riga finisce fra le prove, dove la si vede comunque. */
+  /* il tipo della prenotazione. Il codice dell'appuntamento lo scrive l'app,
+     e dice già di che cosa si tratta: «prima-» primo ingresso, «prova-» prova
+     di un corso ragazzi, «corso-» o «slot-» corso adulti. Lo guardo per primo,
+     così la riga finisce nella pagina giusta anche se l'offerta nel cloud è
+     stata cancellata o è stata scritta con il tipo sbagliato. */
   const tipoDi = r => {
     const o = offerte.find(x => x.id === r.offerta_id);
-    return o && o.tipo || 'prova';
+    return tipoDalCodiceOfferta(r.offerta_id) || o && o.tipo || 'prova';
   };
   const mie = soloTipo ? righe.filter(r => tipoDi(r) === soloTipo) : righe;
   const q = cerca.trim().toLowerCase();
@@ -11717,6 +11930,8 @@ function PrenotazioniPanel({
       return;
     }
     setRighe(l => l.filter(x => x.id !== r.id));
+    /* via di qui, via anche dal posto prova del corso */
+    if (togliProva) togliProva(offerta(r.offerta_id), r);
     if (leggiPostiLiberi) setLiberi((await leggiPostiLiberi()) || {});
     if (onCambio) onCambio();
   };
@@ -11742,8 +11957,10 @@ function PrenotazioniPanel({
       ...x,
       stato: nuovo
     } : x));
-    /* confermata una prova, il ragazzo entra nei posti prova del corso */
+    /* confermata una prova, il ragazzo entra nei posti prova del corso;
+       annullata, esce di nuovo */
     if (nuovo === 'confermata' && segnaProva) segnaProva(offerta(r.offerta_id), r);
+    if (nuovo === 'annullata' && togliProva) togliProva(offerta(r.offerta_id), r);
     if (onCambio) onCambio();
   };
   const giorno = iso => iso ? parseISO(iso).toLocaleDateString('it-IT', {
@@ -11898,9 +12115,9 @@ function PrenotazioniPanel({
       } : null
     }, /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement("b", null, giorno(o.data)), /*#__PURE__*/React.createElement("div", {
       className: "tiny muted"
-    }, o.orario || '')), /*#__PURE__*/React.createElement("td", null, o.titolo || r.offerta_id, /*#__PURE__*/React.createElement("div", {
+    }, o.orario || '')), /*#__PURE__*/React.createElement("td", null, o.titolo || (tipoDi(r) === 'prima_volta' ? 'La prima volta' : r.offerta_id), /*#__PURE__*/React.createElement("div", {
       className: "tiny muted"
-    }, o.sede || '', o.tipo === 'corso' ? ' · corso adulti' : o.tipo === 'prima_volta' ? ' · prima volta' : ' · prova')), /*#__PURE__*/React.createElement("td", null, r.ragazzo ? /*#__PURE__*/React.createElement("b", null, r.ragazzo) : /*#__PURE__*/React.createElement("b", null, r.nome), /*#__PURE__*/React.createElement("div", {
+    }, o.sede || '', tipoDi(r) === 'corso' ? ' · corso adulti' : tipoDi(r) === 'prima_volta' ? ' · prima volta' : ' · prova')), /*#__PURE__*/React.createElement("td", null, r.ragazzo ? /*#__PURE__*/React.createElement("b", null, r.ragazzo) : /*#__PURE__*/React.createElement("b", null, r.nome), /*#__PURE__*/React.createElement("div", {
       className: "tiny muted"
     }, r.ragazzo ? 'con ' + r.nome : '', r.anno_nascita ? ' · ' + r.anno_nascita : '')), /*#__PURE__*/React.createElement("td", {
       className: "tiny"
@@ -12324,14 +12541,16 @@ function PreiscrizioniPanel({
     setFasiRighe(r.righe);
     /* la stagione che vuole la FASI è l'anno in corso: la scrivo da sola, così
        la casella è davvero piena e non resta fuori nessuno per una voce vuota */
-    if (!String(fasi.stagione || '').trim()) setFasi(p => {
-      const v = {
-        ...p,
-        stagione: String(p.stagione || '').trim() || ANNO_FASI()
-      };
-      scriviFasi(v);
-      return v;
-    });
+    if (!String(fasi.stagione || '').trim()) {
+      setFasi(p => {
+        const v = {
+          ...p,
+          stagione: String(p.stagione || '').trim() || ANNO_FASI()
+        };
+        scriviFasi(v);
+        return v;
+      });
+    }
   };
   const carica = async () => {
     if (!cloudPronto) return;
@@ -12599,10 +12818,10 @@ function PreiscrizioniPanel({
   }, "Tutte"), /*#__PURE__*/React.createElement("button", {
     className: fasiFiltro === 'tess' ? 'on' : '',
     onClick: () => setFasiFiltro('tess')
-  }, "Da tesserare", quantiFasi.tess ? ' (' + quantiFasi.tess + ')' : ''), /*#__PURE__*/React.createElement("button", {
+  }, "FASI", quantiFasi.tess ? ' (' + quantiFasi.tess + ')' : ''), /*#__PURE__*/React.createElement("button", {
     className: fasiFiltro === 'gia' ? 'on' : '',
     onClick: () => setFasiFiltro('gia')
-  }, "Già FASI", quantiFasi.gia ? ' (' + quantiFasi.gia + ')' : '')), /*#__PURE__*/React.createElement("label", {
+  }, "Tesserati altrove", quantiFasi.gia ? ' (' + quantiFasi.gia + ')' : '')), /*#__PURE__*/React.createElement("label", {
     className: "tiny muted",
     style: {
       display: 'inline-flex',
@@ -12885,7 +13104,12 @@ function PreiscrizioniPanel({
     className: "tiny"
   }, aperta.note)))));
 }
+
 const SQL_PREN_BASE = "-- Prenotazioni dal sito: da eseguire una volta in Supabase (SQL editor).\n-- Dati personali: il progetto deve stare in una regione dell'UE.\n\n-- 1) quello che l'app pubblica: prove gratuite e cicli del corso adulti\ncreate table if not exists offerte_sito (\n  id text primary key,\n  tipo text not null check (tipo in ('prova','corso','prima_volta')),\n  sede text not null check (sede in ('Carmagnola','Alba')),\n  titolo text not null,\n  anno_da int, anno_a int,\n  data date not null,\n  orario text not null,\n  posti int not null check (posti >= 0),\n  attiva boolean not null default true\n);\n\n-- 2) quello che arriva dal sito\ncreate table if not exists prenotazioni (\n  id uuid primary key default gen_random_uuid(),\n  creata timestamptz not null default now(),\n  offerta_id text not null references offerte_sito(id),\n  nome text not null,\n  ragazzo text,\n  anno_nascita int,\n  email text not null,\n  telefono text not null,\n  privacy boolean not null,\n  stato text not null default 'nuova' check (stato in ('nuova','confermata','annullata','presente','assente')),\n  note text\n);\ncreate index if not exists prenotazioni_stato_creata on prenotazioni (stato, creata desc);\n\n-- se la tabella esisteva gia': il tipo 'prima_volta' degli appuntamenti\nalter table public.offerte_sito drop constraint if exists offerte_sito_tipo_check;\nalter table public.offerte_sito add constraint offerte_sito_tipo_check\n  check (tipo in ('prova','corso','prima_volta'));\n\n-- 3) i posti liberi, senza far vedere chi ha prenotato\ncreate or replace view offerte_sito_pubbliche as\n  select o.*, o.posti - coalesce((select count(*) from prenotazioni p\n           where p.offerta_id = o.id and p.stato in ('nuova','confermata','presente')), 0) as posti_liberi\n  from offerte_sito o\n  where o.attiva and o.data >= current_date;\n\n-- 4) niente prenotazioni oltre i posti\ncreate or replace function controlla_posti() returns trigger language plpgsql security definer set search_path = public as $$\ndeclare liberi int;\nbegin\n  select posti_liberi into liberi from offerte_sito_pubbliche where id = new.offerta_id;\n  if liberi is null then raise exception 'offerta non disponibile'; end if;\n  if liberi <= 0 then raise exception 'posti esauriti'; end if;\n  return new;\nend $$;\ndrop trigger if exists prenotazioni_posti on prenotazioni;\ncreate trigger prenotazioni_posti before insert on prenotazioni\n  for each row execute function controlla_posti();\n\n-- 5) i permessi\nalter table offerte_sito enable row level security;\nalter table prenotazioni enable row level security;\ngrant select on offerte_sito_pubbliche to anon;\ndrop policy if exists \"staff offerte\" on offerte_sito;\ncreate policy \"staff offerte\" on offerte_sito for all to authenticated\n  using (auth.uid()::text = '@UID@')\n  with check (auth.uid()::text = '@UID@');\ndrop policy if exists \"sito prenota\" on prenotazioni;\ncreate policy \"sito prenota\" on prenotazioni for insert to anon\n  with check (stato = 'nuova' and privacy);\ndrop policy if exists \"staff prenotazioni\" on prenotazioni;\ncreate policy \"staff prenotazioni\" on prenotazioni for all to authenticated\n  using (auth.uid()::text = '@UID@')\n  with check (auth.uid()::text = '@UID@');\n\n-- 6) «non trovo una data buona»: le alternative che proponiamo e le richieste\ncreate table if not exists alternative_sito (\n  id text primary key,\n  sede text check (sede in ('Carmagnola','Alba')),\n  testo text not null,\n  ordine int not null default 0,\n  attiva boolean not null default true\n);\ncreate table if not exists richieste_sito (\n  id uuid primary key default gen_random_uuid(),\n  creata timestamptz not null default now(),\n  sede text,\n  tipo text not null default 'corso' check (tipo in ('corso','prova','prima_volta')),\n  nome text not null,\n  email text not null,\n  telefono text not null,\n  scelta text,\n  libero text,\n  note text,\n  privacy boolean not null,\n  stato text not null default 'nuova' check (stato in ('nuova','accettata','rifiutata')),\n  risposta text,\n  risposta_il timestamptz\n);\ncreate index if not exists richieste_stato_creata on richieste_sito (stato, creata desc);\nalter table alternative_sito enable row level security;\nalter table richieste_sito enable row level security;\ndrop policy if exists \"sito alternative\" on alternative_sito;\ncreate policy \"sito alternative\" on alternative_sito for select to anon using (attiva);\ndrop policy if exists \"staff alternative\" on alternative_sito;\ncreate policy \"staff alternative\" on alternative_sito for all to authenticated\n  using (auth.uid()::text = '@UID@')\n  with check (auth.uid()::text = '@UID@');\ndrop policy if exists \"sito richieste\" on richieste_sito;\ncreate policy \"sito richieste\" on richieste_sito for insert to anon\n  with check (stato = 'nuova' and privacy);\ndrop policy if exists \"staff richieste\" on richieste_sito;\ncreate policy \"staff richieste\" on richieste_sito for all to authenticated\n  using (auth.uid()::text = '@UID@')\n  with check (auth.uid()::text = '@UID@');";
+const SQL_MAIL_BASE = "-- Mail da mandare: da eseguire una volta in Supabase (SQL editor).\n-- L'app non manda mail: scrive qui la riga, e il server dell'Area soci la\n-- prende e la spedisce, come fa gia' per le conferme delle prenotazioni.\n\ncreate table if not exists mail_da_mandare (\n  id uuid primary key default gen_random_uuid(),\n  creata timestamptz not null default now(),\n  tipo text not null default 'benvenuto_corso',   -- a cosa serve questa mail\n  a text not null,                                 -- destinatario\n  nome text,                                       -- a chi e' intestata\n  oggetto text not null,\n  testo text not null,\n  stato text not null default 'da_mandare'\n    check (stato in ('da_mandare','mandata','errore')),\n  mandata_il timestamptz,\n  errore text\n);\nalter table mail_da_mandare enable row level security;\n\n-- solo il gestionale (account della palestra) scrive e legge\ndrop policy if exists \"gestionale\" on mail_da_mandare;\ncreate policy \"gestionale\" on mail_da_mandare\n  for all to authenticated\n  using (auth.uid()::text = '@UID@')\n  with check (auth.uid()::text = '@UID@');\n\n-- il sito (anon) non deve vedere niente: nessuna policy per lui.\n-- Il server che spedisce usa la chiave di servizio, che salta la RLS.\n\ncreate index if not exists mail_da_mandare_da_fare\n  on mail_da_mandare (stato, creata)\n  where stato = 'da_mandare';";
+function sqlMail(uid) {
+  return SQL_MAIL_BASE.split('@UID@').join(uid || UID_SEGNAPOSTO);
+}
 function sqlPrenotazioni(uid) {
   return SQL_PREN_BASE.split('@UID@').join(uid || UID_SEGNAPOSTO);
 }
@@ -13189,6 +13413,17 @@ function slotIstruttori({ data, actById, nomeSede, settimane }) {
     }
   });
   return out.sort((x, y) => x.data.localeCompare(y.data) || x.orario.localeCompare(y.orario));
+}
+/* il tipo di un appuntamento si legge gia' dal suo codice, che lo scrive
+   l'app: «prima-» primo ingresso, «prova-» prova di un corso ragazzi,
+   «corso-» e «slot-» corso adulti. Serve a mettere la prenotazione nella
+   pagina giusta anche quando l'offerta nel cloud non c'e' piu'. */
+function tipoDalCodiceOfferta(id) {
+  const x = String(id || '');
+  if (x.indexOf('prima-') === 0) return 'prima_volta';
+  if (x.indexOf('prova-') === 0) return 'prova';
+  if (x.indexOf('corso-') === 0 || x.indexOf('slot-') === 0) return 'corso';
+  return '';
 }
 /* le righe che vanno davvero pubblicate: prove con posti + cicli adulti accesi.
    Sono le righe che finiscono in offerte_sito, quindi niente campi in piu'. */
@@ -16861,6 +17096,114 @@ function CicloScuole({
   }, pronto ? 'Ne crea ' + quante + ' in tutto (' + classi.map(c => (c.nome.trim() || 'classe') + ': ' + dateDi(c).length).join(', ') + '). Ognuna resta una riga normale.' : 'Servono il nome della scuola, il periodo e almeno un giorno della settimana.'))));
 }
 
+/* ---- i cicli già creati, classe per classe ----
+   Ogni ciclo si apre e mostra le sue classi; dentro una classe ci sono tutte
+   le sue giornate, e ognuna si può togliere da sola (una gita, un ponte, una
+   settimana saltata) senza toccare il resto. */
+function ElencoCicli({
+  cicli,
+  giornate,
+  collabs,
+  onTogliGiornata,
+  onTogliCiclo,
+  canEdit
+}) {
+  const [apri, setApri] = useState({});
+  if (!cicli.length) return null;
+  const nomeDi = id => {
+    const c = (collabs || []).find(x => x.id === id);
+    return c ? c.name : '—';
+  };
+  const dataLunga = iso => parseISO(iso).toLocaleDateString('it-IT', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short'
+  });
+  return /*#__PURE__*/React.createElement("div", {
+    className: "years-body"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "field-label"
+  }, "Cicli già creati"), cicli.map(x => {
+    const mie = (giornate || []).filter(g => g.cicloId === x.id).slice().sort((a, b) => a.date.localeCompare(b.date));
+    /* le classi, nell'ordine in cui cominciano */
+    const classi = [];
+    mie.forEach(g => {
+      const k = String(g.classe || '');
+      if (!classi.some(c => c.nome === k)) classi.push({
+        nome: k,
+        righe: []
+      });
+      classi.find(c => c.nome === k).righe.push(g);
+    });
+    return /*#__PURE__*/React.createElement("div", {
+      key: x.id,
+      className: "years-box",
+      style: {
+        marginBottom: 6
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "list-row"
+    }, /*#__PURE__*/React.createElement("button", {
+      className: "btn sm",
+      style: {
+        minWidth: 34
+      },
+      title: apri[x.id] ? 'Chiudi' : 'Apri le giornate',
+      onClick: () => setApri(a => ({
+        ...a,
+        [x.id]: !a[x.id]
+      }))
+    }, apri[x.id] ? '−' : '+'), /*#__PURE__*/React.createElement("span", {
+      style: {
+        flex: 1,
+        minWidth: 140
+      }
+    }, x.name), /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, x.kind === 'centro' || x.kind === 'estivo' ? 'centro estivo' : 'scuola'), /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, x.quante, x.quante === 1 ? ' giornata' : ' giornate', (x.classi || []).length ? ' · ' + x.classi.length + (x.classi.length === 1 ? ' classe (' : ' classi (') + x.classi.join(', ') + ')' : '', ' · ', parseISO(x.dal).toLocaleDateString('it-IT'), " – ", parseISO(x.al).toLocaleDateString('it-IT')), canEdit && /*#__PURE__*/React.createElement("button", {
+      className: "iconbtn del",
+      title: "Togli tutte le giornate di questo ciclo",
+      onClick: () => onTogliCiclo(x.id)
+    }, I.trash)), apri[x.id] && /*#__PURE__*/React.createElement("div", {
+      className: "years-body",
+      style: {
+        paddingTop: 0
+      }
+    }, classi.map(c => /*#__PURE__*/React.createElement("div", {
+      key: c.nome || '—',
+      style: {
+        marginTop: 6
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "tiny muted"
+    }, /*#__PURE__*/React.createElement("b", null, c.nome || 'senza classe'), " · ", c.righe.length, c.righe.length === 1 ? ' giornata' : ' giornate'), c.righe.map(g => /*#__PURE__*/React.createElement("div", {
+      key: g.id,
+      className: "list-row"
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "tiny mono",
+      style: {
+        minWidth: 110
+      }
+    }, dataLunga(g.date)), /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted",
+      style: {
+        minWidth: 90
+      }
+    }, g.start, "–", g.end), /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted",
+      style: {
+        flex: 1
+      }
+    }, (g.collabIds || []).map(nomeDi).join(', ') || 'nessun istruttore'), canEdit && /*#__PURE__*/React.createElement("button", {
+      className: "iconbtn del",
+      title: "Togli solo questa giornata",
+      onClick: () => onTogliGiornata(g)
+    }, I.trash)))))));
+  }));
+}
+
 function CoursesPanel({
   data,
   upd,
@@ -17002,6 +17345,16 @@ function CoursesPanel({
     if (!confirm('Togliere tutte le giornate di questo ciclo?')) return;
     upd(nd => {
       nd.courses = (nd.courses || []).filter(g => g.cicloId !== cid);
+    });
+  };
+  /* una giornata sola dentro una classe: una gita, un ponte, una settimana
+     saltata. Il resto del ciclo resta com'e'. */
+  const togliGiornataCiclo = g => {
+    if (!g) return;
+    const q = parseISO(g.date).toLocaleDateString('it-IT');
+    if (!confirm('Togliere solo la giornata del ' + q + (g.classe ? ' della ' + g.classe : '') + '?')) return;
+    upd(nd => {
+      nd.courses = (nd.courses || []).filter(x => x.id !== g.id);
     });
   };
 
@@ -17234,27 +17587,14 @@ function CoursesPanel({
     style: {
       marginTop: 10
     }
-  }, cicliEsistenti.length > 0 && /*#__PURE__*/React.createElement("div", {
-    className: "years-body"
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "field-label"
-  }, "Cicli gi\u00e0 creati"), cicliEsistenti.map(x => /*#__PURE__*/React.createElement("div", {
-    key: x.id,
-    className: "list-row"
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      flex: 1,
-      minWidth: 140
-    }
-  }, x.name), /*#__PURE__*/React.createElement("span", {
-    className: "tiny muted"
-  }, x.kind === 'estivo' ? 'centro estivo' : 'scuola'), /*#__PURE__*/React.createElement("span", {
-    className: "tiny muted"
-  }, x.quante, x.quante === 1 ? ' giornata' : ' giornate', (x.classi || []).length ? ' \u00b7 ' + x.classi.length + (x.classi.length === 1 ? ' classe (' : ' classi (') + x.classi.join(', ') + ')' : '', " \u00b7 ", parseISO(x.dal).toLocaleDateString('it-IT'), " \u2013 ", parseISO(x.al).toLocaleDateString('it-IT')), canEdit && /*#__PURE__*/React.createElement("button", {
-    className: "iconbtn del",
-    title: "Togli tutte le giornate di questo ciclo",
-    onClick: () => togliCiclo(x.id)
-  }, I.trash))))), canEdit && courses.length > 0 && /*#__PURE__*/React.createElement("div", {
+  }, cicliEsistenti.length > 0 && /*#__PURE__*/React.createElement(ElencoCicli, {
+    cicli: cicliEsistenti,
+    giornate: (data.courses || []).filter(g => g.cicloId),
+    collabs: collabs,
+    canEdit: canEdit,
+    onTogliGiornata: togliGiornataCiclo,
+    onTogliCiclo: togliCiclo
+  })), canEdit && courses.length > 0 && /*#__PURE__*/React.createElement("div", {
     className: "we-totals"
   }, /*#__PURE__*/React.createElement("div", {
     className: "sb-head"
@@ -18821,6 +19161,18 @@ function emptyLesson() {
     end: '18:00'
   };
 }
+/* la mail che parte quando un ragazzo entra in un corso: dentro c'e' il link
+   del gruppo WhatsApp dei corsi. Senza link non parte niente. */
+const MAIL_BENV_DEF = {
+  acceso: true,
+  link: '',
+  oggetto: 'Benvenuto nei corsi Big Wall',
+  testo: 'Ciao {nome},\nbenvenuto nel corso {corso}!\n\nPer restare aggiornati su orari, recuperi e comunicazioni, entra nel gruppo WhatsApp dei corsi:\n{link}\n\nA presto,\nBig Wall'
+};
+const mailBenvCfg = imp => ({
+  ...MAIL_BENV_DEF,
+  ...(imp && imp.mailBenvenuto && typeof imp.mailBenvenuto === 'object' ? imp.mailBenvenuto : {})
+});
 function emptyPartForm() {
   return {
     days: null,
@@ -18830,6 +19182,8 @@ function emptyPartForm() {
     birthYear: '',
     birthDate: '',
     phone: '',
+    email: '',
+    preId: '',
     forms: false,
     certStato: 'no',
     cert: '',
@@ -18873,7 +19227,203 @@ function periodLabelFor(category, activityName) {
   }
   return '';
 }
+/* ---- I nomi arrivati dal sito ----
+   Chi si pre-iscrive sul sito finisce in una tabella nel cloud. Qui lo si
+   cerca per cognome e, scegliendolo, il modulo dell'iscrizione si riempie da
+   solo: cognome, nome, data di nascita, telefono, e-mail del genitore. */
+function RubricaDalSito({
+  rubrica,
+  onScegli,
+  ricarica,
+  gia
+}) {
+  const [q, setQ] = useState('');
+  const cerca = q.trim().toLowerCase();
+  const quanti = (rubrica || []).length;
+  /* chi è già iscritto a questo corso non lo ripropongo */
+  const giaDentro = x => (gia || []).some(p => String(p.lastName || '').trim().toLowerCase() === x.cognome.toLowerCase() && String(p.firstName || '').trim().toLowerCase() === x.nome.toLowerCase());
+  const trovati = !cerca ? [] : (rubrica || []).filter(x => (x.cognome + ' ' + x.nome).toLowerCase().indexOf(cerca) >= 0 || (x.nome + ' ' + x.cognome).toLowerCase().indexOf(cerca) >= 0 || String(x.codice || '').toLowerCase().indexOf(cerca) >= 0).slice(0, 8);
+  const quando = iso => iso ? parseISO(iso).toLocaleDateString('it-IT') : '';
+  return /*#__PURE__*/React.createElement("div", {
+    className: "isc-add",
+    style: {
+      alignItems: 'flex-start',
+      flexWrap: 'wrap'
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted",
+    style: {
+      paddingTop: 7
+    }
+  }, "Dal sito"), /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      minWidth: 220,
+      position: 'relative'
+    }
+  }, /*#__PURE__*/React.createElement("input", {
+    className: "txt",
+    style: {
+      width: '100%'
+    },
+    value: q,
+    onChange: e => setQ(e.target.value),
+    placeholder: quanti ? 'Cerca fra le ' + quanti + ' iscrizioni arrivate dal sito…' : 'Nessuna iscrizione dal sito (serve il collegamento al cloud)',
+    disabled: !quanti
+  }), !!cerca && /*#__PURE__*/React.createElement("div", {
+    className: "rubrica-lista"
+  }, trovati.length === 0 && /*#__PURE__*/React.createElement("div", {
+    className: "tiny muted",
+    style: {
+      padding: '6px 8px'
+    }
+  }, "Nessuno con questo nome."), trovati.map(x => /*#__PURE__*/React.createElement("button", {
+    key: x.id,
+    className: "rubrica-voce",
+    onClick: () => {
+      onScegli(x);
+      setQ('');
+    }
+  }, /*#__PURE__*/React.createElement("b", null, x.cognome, " ", x.nome), /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted"
+  }, x.nascita ? ' · ' + quando(x.nascita) : '', x.telefono ? ' · ' + x.telefono : '', x.genitore ? ' · genitore: ' + x.genitore : '', giaDentro(x) ? ' · già iscritto qui' : ''))))), !!ricarica && /*#__PURE__*/React.createElement("button", {
+    className: "btn sm",
+    title: "Rileggi le iscrizioni dal sito",
+    onClick: ricarica
+  }, "aggiorna"));
+}
+
+/* ---- la mail del gruppo WhatsApp ----
+   Appena un ragazzo entra in un corso, al suo indirizzo (di solito quello del
+   genitore) parte una mail con il link del gruppo. Qui si scrive il link e il
+   testo; nel testo {nome}, {cognome}, {corso} e {link} vengono sostituiti. */
+function MailGruppoBox({
+  cfg,
+  onCfg,
+  canEdit,
+  apri,
+  setApri,
+  esito,
+  uidCloud
+}) {
+  const [sql, setSql] = useState(false);
+  const pronta = !!String(cfg.link || '').trim();
+  return /*#__PURE__*/React.createElement("div", {
+    className: "years-box",
+    style: {
+      marginTop: 12
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    className: "years-head",
+    onClick: () => setApri(!apri)
+  }, /*#__PURE__*/React.createElement("span", null, "Mail del gruppo WhatsApp"), /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted"
+  }, !cfg.acceso ? 'spenta' : pronta ? 'parte da sola quando iscrivi qualcuno' : 'manca il link del gruppo: non parte')), apri && /*#__PURE__*/React.createElement("div", {
+    className: "years-body"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "tiny muted",
+    style: {
+      marginBottom: 8
+    }
+  }, "Quando aggiungi un iscritto con la sua e-mail, l'app manda questa mail con il link del gruppo WhatsApp dei corsi. Nel testo puoi usare ", /*#__PURE__*/React.createElement("b", null, '{nome}'), ", ", /*#__PURE__*/React.createElement("b", null, '{cognome}'), ", ", /*#__PURE__*/React.createElement("b", null, '{corso}'), " e ", /*#__PURE__*/React.createElement("b", null, '{link}'), ": l'app li sostituisce. La mail parte dal server dell'Area soci, quindi serve il collegamento al cloud."), /*#__PURE__*/React.createElement("div", {
+    className: "lesson-row",
+    style: {
+      gap: 8,
+      flexWrap: 'wrap',
+      alignItems: 'center'
+    }
+  }, /*#__PURE__*/React.createElement("label", {
+    className: "tiny muted",
+    style: {
+      display: 'inline-flex',
+      gap: 6,
+      alignItems: 'center'
+    }
+  }, /*#__PURE__*/React.createElement("input", {
+    type: "checkbox",
+    checked: !!cfg.acceso,
+    disabled: !canEdit,
+    onChange: e => onCfg({
+      acceso: e.target.checked
+    })
+  }), /*#__PURE__*/React.createElement("b", null, "accesa")), /*#__PURE__*/React.createElement("input", {
+    className: "txt",
+    style: {
+      flex: 1,
+      minWidth: 260
+    },
+    disabled: !canEdit,
+    placeholder: "Link del gruppo WhatsApp (https://chat.whatsapp.com/…)",
+    value: cfg.link || '',
+    onChange: e => onCfg({
+      link: e.target.value
+    })
+  })), /*#__PURE__*/React.createElement("div", {
+    className: "lesson-row",
+    style: {
+      gap: 8,
+      marginTop: 8
+    }
+  }, /*#__PURE__*/React.createElement("input", {
+    className: "txt",
+    style: {
+      flex: 1,
+      minWidth: 200
+    },
+    disabled: !canEdit,
+    placeholder: "Oggetto",
+    value: cfg.oggetto || '',
+    onChange: e => onCfg({
+      oggetto: e.target.value
+    })
+  })), /*#__PURE__*/React.createElement("textarea", {
+    className: "txt",
+    style: {
+      width: '100%',
+      minHeight: 120,
+      marginTop: 8
+    },
+    disabled: !canEdit,
+    value: cfg.testo || '',
+    onChange: e => onCfg({
+      testo: e.target.value
+    })
+  }), !!esito && /*#__PURE__*/React.createElement("div", {
+    className: "tiny",
+    style: {
+      marginTop: 6
+    }
+  }, esito), /*#__PURE__*/React.createElement("div", {
+    style: {
+      marginTop: 8
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    className: "btn sm",
+    onClick: () => setSql(!sql)
+  }, sql ? 'nascondi l’SQL' : 'SQL della tabella'), /*#__PURE__*/React.createElement("span", {
+    className: "tiny muted",
+    style: {
+      marginLeft: 8
+    }
+  }, "Serve una volta sola, su Supabase: crea la tabella ", /*#__PURE__*/React.createElement("b", null, "mail_da_mandare"), " da cui il server prende le mail.")), sql && /*#__PURE__*/React.createElement("textarea", {
+    className: "txt mono",
+    readOnly: true,
+    style: {
+      width: '100%',
+      minHeight: 200,
+      marginTop: 6,
+      fontSize: 11
+    },
+    value: sqlMail(uidCloud),
+    onFocus: e => e.target.select()
+  })));
+}
+
 function CourseGroupPanel({
+  rubrica,
+  ricaricaRubrica,
+  mandaMail,
+  uidCloud,
   category,
   title,
   data,
@@ -19384,7 +19934,20 @@ function CourseGroupPanel({
     return out;
   };
   const [openHist, setOpenHist] = useState({});
+  const [esitoMail, setEsitoMail] = useState(''); // «mandata la mail del gruppo»
+  const [apriMail, setApriMail] = useState(false);
   const getPartForm = courseId => partForms[courseId] || emptyPartForm();
+  /* scelto un nome fra le iscrizioni dal sito, il modulo si riempie da solo */
+  const dalSito = (courseId, x) => setPartForm(courseId, {
+    lastName: x.cognome || '',
+    firstName: x.nome || '',
+    birthDate: x.nascita || '',
+    birthYear: x.anno || '',
+    phone: x.telefono || '',
+    email: x.email || '',
+    preId: x.id || '',
+    notes: x.genitore ? 'genitore: ' + x.genitore : ''
+  });
   const setPartForm = (courseId, patch) => setPartForms(pfs => ({
     ...pfs,
     [courseId]: {
@@ -19412,6 +19975,8 @@ function CourseGroupPanel({
           birthYear: pf.birthDate ? String(parseISO(pf.birthDate).getFullYear()) : pf.birthYear,
           birthDate: pf.birthDate,
           phone: (pf.phone || '').trim(),
+          email: (pf.email || '').trim(),
+          preId: pf.preId || '',
           forms: pf.forms,
           certStato: pf.certStato || (pf.cert ? 'si' : 'no'),
           cert: pf.certStato === 'si' || !pf.certStato && pf.cert ? pf.cert : '',
@@ -19425,6 +19990,31 @@ function CourseGroupPanel({
       ...pfs,
       [courseId]: emptyPartForm()
     }));
+    avvisaDelGruppo(courseId, pf);
+  };
+  /* appena entra in un corso, al ragazzo (o al genitore) parte la mail con il
+     link del gruppo WhatsApp dei corsi. Se manca il link o la mail, niente. */
+  const avvisaDelGruppo = (courseId, pf) => {
+    const cfg = mailBenvCfg(data.settings);
+    const a = String(pf.email || '').trim();
+    if (!cfg.acceso || !String(cfg.link || '').trim()) return;
+    if (!a || a.indexOf('@') < 0) {
+      setEsitoMail('Niente mail del gruppo: manca l\u2019indirizzo. Scrivilo nella casella E-mail e riaggiungilo, oppure mandagliela a mano.');
+      return;
+    }
+    if (!mandaMail) return;
+    const c = (data[storeKey] || []).find(x => x.id === courseId) || {};
+    const att = actById[c.activityId] || {};
+    const nomeCorso = ((att.name || 'corso') + (c.name && c.autoName !== true ? ' ' + c.name : '')).trim();
+    const metti = t => String(t || '').replace(/\{nome\}/g, pf.firstName.trim()).replace(/\{cognome\}/g, pf.lastName.trim()).replace(/\{corso\}/g, nomeCorso).replace(/\{link\}/g, String(cfg.link).trim());
+    setEsitoMail('Sto mandando la mail del gruppo a ' + a + '\u2026');
+    mandaMail({
+      a,
+      nome: (pf.lastName + ' ' + pf.firstName).trim(),
+      oggetto: metti(cfg.oggetto),
+      testo: metti(cfg.testo),
+      tipo: 'benvenuto_corso'
+    }).then(r => setEsitoMail(r && r.ok ? 'Mandata la mail col link del gruppo a ' + a + '.' : 'La mail non \u00e8 partita: ' + ((r && r.perche) || 'non riuscito') + '. Il ragazzo \u00e8 iscritto lo stesso.'));
   };
 
   /* ---- calendario lezioni ---- */
@@ -20211,6 +20801,24 @@ function CourseGroupPanel({
     className: view === 'manage' ? 'on' : '',
     onClick: () => setView('manage')
   }, "Gestione corsi")),
+  /* ---- la mail col link del gruppo WhatsApp ---- */
+  recurring && canEdit2 && /*#__PURE__*/React.createElement(MailGruppoBox, {
+    cfg: mailBenvCfg(data.settings),
+    canEdit: canEdit2,
+    uidCloud: uidCloud,
+    apri: apriMail,
+    setApri: setApriMail,
+    esito: esitoMail,
+    onCfg: patch => upd(nd => {
+      nd.settings = {
+        ...nd.settings,
+        mailBenvenuto: {
+          ...mailBenvCfg(nd.settings),
+          ...patch
+        }
+      };
+    })
+  }),
   /* ---- prospetto orizzontale: una colonna per giorno, sotto una colonna per corso ---- */
   recurring && view === 'table' && sortedCourses.length > 0 && (() => {
     const dayBlocks = [];
@@ -20941,7 +21549,12 @@ function CourseGroupPanel({
         title: "Rimuovi",
         onClick: () => removeParticipant(c.id, m.id)
       }, I.trash)));
-    })))), canIscr && /*#__PURE__*/React.createElement("div", {
+    })))), canIscr && /*#__PURE__*/React.createElement(RubricaDalSito, {
+      rubrica: rubrica,
+      ricarica: ricaricaRubrica,
+      gia: c.participants,
+      onScegli: x => dalSito(c.id, x)
+    }), canIscr && /*#__PURE__*/React.createElement("div", {
       className: "isc-add"
     }, recurring && daysOf(c).length > 1 && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", {
       className: "tiny muted"
@@ -20982,7 +21595,7 @@ function CourseGroupPanel({
       onChange: e => setPartForm(c.id, {
         firstName: e.target.value
       })
-    }), recurring ? /*#__PURE__*/React.createElement("input", {
+    }), recurring ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("input", {
       className: "txt",
       style: {
         width: 80
@@ -20993,7 +21606,18 @@ function CourseGroupPanel({
       onChange: e => setPartForm(c.id, {
         birthYear: e.target.value
       })
-    }) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("input", {
+    }), /*#__PURE__*/React.createElement("input", {
+      className: "txt",
+      style: {
+        width: 140
+      },
+      type: "tel",
+      placeholder: "Telefono",
+      value: pf.phone,
+      onChange: e => setPartForm(c.id, {
+        phone: e.target.value
+      })
+    })) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("input", {
       className: "txt",
       style: {
         width: 150
@@ -21015,7 +21639,19 @@ function CourseGroupPanel({
       onChange: e => setPartForm(c.id, {
         phone: e.target.value
       })
-    })), /*#__PURE__*/React.createElement("label", {
+    })), /*#__PURE__*/React.createElement("input", {
+      className: "txt",
+      style: {
+        width: 190
+      },
+      type: "email",
+      placeholder: "E-mail",
+      title: "Serve per mandare il link del gruppo WhatsApp",
+      value: pf.email || '',
+      onChange: e => setPartForm(c.id, {
+        email: e.target.value
+      })
+    }), /*#__PURE__*/React.createElement("label", {
       className: "tiny muted",
       style: {
         display: 'inline-flex',
@@ -21083,7 +21719,12 @@ function CourseGroupPanel({
       className: "btn sm primary",
       disabled: !pf.firstName.trim() && !pf.lastName.trim(),
       onClick: () => addParticipant(c.id)
-    }, I.plus, " Aggiungi iscritto")),
+    }, I.plus, " Aggiungi iscritto")), canIscr && !!esitoMail && /*#__PURE__*/React.createElement("div", {
+      className: "tiny muted",
+      style: {
+        margin: '4px 0 0 2px'
+      }
+    }, esitoMail),
     /* ---- prove: solo nei corsi settimanali (ragazzi e agonismo); negli
        adulti le prove gratuite non si usano ---- */
     recurring && /*#__PURE__*/React.createElement("div", {
