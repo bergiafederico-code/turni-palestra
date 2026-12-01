@@ -1281,7 +1281,7 @@ function pushBackup(dataObj) {
 }
 /* numero di versione: compare accanto al titolo, serve a capire al volo se il
    file aperto e' quello aggiornato */
-const VERSIONE = 'v4.7';
+const VERSIONE = 'v4.8';
 const DEVICE_NAME_KEY = 'palestra_turni_device_name';
 const ME_KEY = 'palestra_turni_me'; // collaboratore di questo dispositivo, per la vista "i miei turni"
 const SOLOMIE_KEY = 'palestra_turni_solo_mie'; // interruttore fra i propri turni e tutti
@@ -16801,7 +16801,8 @@ function CicloScuole({
     start: ultima ? ultima.start : '09:00',
     end: ultima ? ultima.end : '12:00',
     collabIds: [],
-    perData: {}
+    perData: {},
+    escluse: []
   });
   const [classi, setClassi] = useState([nuovaClasse(null)]);
   const [aperte, setAperte] = useState({}); // per quali classi mostro le settimane
@@ -16839,14 +16840,21 @@ function CicloScuole({
   const pariPasso = c => setCl(c.id, {
     perData: {}
   });
-  const quante = classi.reduce((s, c) => s + dateDi(c).length, 0);
+  /* una giornata si può togliere già qui: una gita, un ponte, una settimana
+     che la scuola salta. Resta scritta, barrata, e si rimette quando serve. */
+  const fuori = (c, dt) => (c.escluse || []).indexOf(dt) >= 0;
+  const togliData = (c, dt) => setCl(c.id, {
+    escluse: dentroFuori(c.escluse || [], dt)
+  });
+  const dateVive = c => dateDi(c).filter(dt => !fuori(c, dt));
+  const quante = classi.reduce((s, c) => s + dateVive(c).length, 0);
   const pronto = !!scuola.nome.trim() && !!scuola.from && !!scuola.to && quante > 0;
   const crea = () => {
     if (!pronto) return;
     const cid = uid();
     const righe = [];
     classi.forEach(c => {
-      dateDi(c).forEach(dt => {
+      dateVive(c).forEach(dt => {
         righe.push({
           id: uid(),
           date: dt,
@@ -16958,8 +16966,9 @@ function CicloScuole({
     style: {
       marginBottom: 6
     }
-  }, "Ogni classe ha il suo giorno e il suo orario, sempre lo stesso, che si ripete per tutte le settimane del periodo. Gli istruttori segnati qui valgono per tutte le settimane; con ", /*#__PURE__*/React.createElement("b", null, "«istruttori settimana per settimana»"), " si cambiano solo in alcune date."), classi.map((c, i) => {
+  }, "Ogni classe ha il suo giorno e il suo orario, sempre lo stesso, che si ripete per tutte le settimane del periodo. Gli istruttori segnati qui valgono per tutte le settimane; con ", /*#__PURE__*/React.createElement("b", null, "«istruttori e giornate, una per una»"), " si cambiano solo in alcune date e si ", /*#__PURE__*/React.createElement("b", null, "togliono le giornate che la scuola non fa"), " (una gita, un ponte): restano barrate e si rimettono quando serve."), classi.map((c, i) => {
     const date = dateDi(c);
+    const vive = dateVive(c);
     const diversi = Object.keys(c.perData || {}).length;
     return /*#__PURE__*/React.createElement("div", {
       key: c.id,
@@ -17015,7 +17024,7 @@ function CicloScuole({
       })
     }), /*#__PURE__*/React.createElement("span", {
       className: "tiny muted mono"
-    }, date.length, " settimane · ", fmtH(oreCorso(c)), " l'una"), classi.length > 1 && /*#__PURE__*/React.createElement("button", {
+    }, vive.length, " settimane · ", fmtH(oreCorso(c)), " l'una", date.length !== vive.length ? ' · ' + (date.length - vive.length) + (date.length - vive.length === 1 ? ' giornata togliata' : ' giornate togliate') : ''), classi.length > 1 && /*#__PURE__*/React.createElement("button", {
       className: "iconbtn del",
       title: "Togli questa classe",
       onClick: () => togliClasse(c.id)
@@ -17045,7 +17054,7 @@ function CicloScuole({
         ...a,
         [c.id]: !a[c.id]
       }))
-    }, aperte[c.id] ? 'nascondi le settimane' : 'istruttori settimana per settimana', diversi ? ' · ' + diversi + ' cambiate' : ''), diversi > 0 && /*#__PURE__*/React.createElement("button", {
+    }, aperte[c.id] ? 'nascondi le giornate' : 'istruttori e giornate, una per una', diversi ? ' · ' + diversi + ' cambiate' : ''), diversi > 0 && /*#__PURE__*/React.createElement("button", {
       className: "btn sm",
       style: {
         marginLeft: 6
@@ -17063,20 +17072,38 @@ function CicloScuole({
     }, /*#__PURE__*/React.createElement("span", {
       className: "tiny mono",
       style: {
-        minWidth: 110
+        minWidth: 110,
+        textDecoration: fuori(c, dt) ? 'line-through' : 'none',
+        opacity: fuori(c, dt) ? 0.55 : 1
       }
     }, giornoCorto(dt)), /*#__PURE__*/React.createElement("span", {
-      className: "tiny muted"
-    }, c.start, "–", c.end), /*#__PURE__*/React.createElement("div", {
+      className: "tiny muted",
+      style: {
+        opacity: fuori(c, dt) ? 0.55 : 1
+      }
+    }, c.start, "–", c.end), fuori(c, dt) ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted",
+      style: {
+        flex: 1
+      }
+    }, "questa giornata non si fa"), /*#__PURE__*/React.createElement("button", {
+      className: "btn sm",
+      onClick: () => togliData(c, dt)
+    }, "rimetti")) : /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
       className: "prog-collabs",
       style: {
-        margin: 0
+        margin: 0,
+        flex: 1
       }
     }, collabs.map(cl => /*#__PURE__*/React.createElement("button", {
       key: cl.id,
       className: 'mini-chip' + (chiDi(c, dt).includes(cl.id) ? ' on' : ''),
       onClick: () => setChi(c, dt, cl.id)
-    }, cl.name)))))));
+    }, cl.name))), /*#__PURE__*/React.createElement("button", {
+      className: "iconbtn del",
+      title: "Questa giornata non si fa: toglila dal ciclo",
+      onClick: () => togliData(c, dt)
+    }, I.trash))))));
   }), /*#__PURE__*/React.createElement("button", {
     className: "btn sm",
     onClick: aggiungiClasse
@@ -17093,7 +17120,7 @@ function CicloScuole({
     onClick: crea
   }, "Crea le giornate"), /*#__PURE__*/React.createElement("span", {
     className: "tiny muted"
-  }, pronto ? 'Ne crea ' + quante + ' in tutto (' + classi.map(c => (c.nome.trim() || 'classe') + ': ' + dateDi(c).length).join(', ') + '). Ognuna resta una riga normale.' : 'Servono il nome della scuola, il periodo e almeno un giorno della settimana.'))));
+  }, pronto ? 'Ne crea ' + quante + ' in tutto (' + classi.map(c => (c.nome.trim() || 'classe') + ': ' + dateVive(c).length).join(', ') + '). Ognuna resta una riga normale.' : 'Servono il nome della scuola, il periodo e almeno un giorno della settimana.'))));
 }
 
 /* ---- i cicli già creati, classe per classe ----
