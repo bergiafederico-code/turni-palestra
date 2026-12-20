@@ -183,6 +183,8 @@ input.rate{width:88px;text-align:right;font-family:'IBM Plex Mono',monospace;}
 .rubrica-voce{display:block;width:100%;text-align:left;padding:7px 9px;background:none;border:0;border-bottom:1px solid var(--line,#eee);cursor:pointer;font-size:13px;}
 .rubrica-voce:last-child{border-bottom:0;}
 .rubrica-voce:hover{background:var(--hover,#f3f4f6);}
+tr.da-fare td{background:rgba(249,115,22,.07);}
+tr.da-fare td:first-child{box-shadow:inset 3px 0 0 #F97316;}
 .warn-box{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;padding:10px 12px;border-radius:8px;font-size:12.5px;line-height:1.5;}
 .add-inline{display:flex;gap:8px;margin-top:12px;}
 .field-label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:14px 0 6px;}
@@ -1281,7 +1283,7 @@ function pushBackup(dataObj) {
 }
 /* numero di versione: compare accanto al titolo, serve a capire al volo se il
    file aperto e' quello aggiornato */
-const VERSIONE = 'v4.8';
+const VERSIONE = 'v5.0';
 const DEVICE_NAME_KEY = 'palestra_turni_device_name';
 const ME_KEY = 'palestra_turni_me'; // collaboratore di questo dispositivo, per la vista "i miei turni"
 const SOLOMIE_KEY = 'palestra_turni_solo_mie'; // interruttore fra i propri turni e tutti
@@ -2473,6 +2475,23 @@ function motoreOre(statoSede) {
         });
       });
     });
+    /* ---- le sostituzioni delle ferie ----
+       Chi copre il turno di chi e' via lo fa in una data precisa: entra qui,
+       cosi' compare nella griglia dei turni e le sue ore si pagano. */
+    (data.sostituzioni || []).forEach(x => {
+      if (!x || !x.iso || !x.subId || !x.subActId || !x.start || !x.end) return;
+      /* se le ferie sono state tolte, la sostituzione non vale piu' */
+      if (!inFerie(data, x.assente, x.iso)) return;
+      out.push({
+        iso: x.iso,
+        date: parseISO(x.iso),
+        start: x.start,
+        end: x.end,
+        actId: x.subActId,
+        collabIds: [x.subId],
+        label: 'sostituisce ' + (x.assenteNome || 'chi e\u2019 in ferie')
+      });
+    });
     return out;
   })();
   const courseOverlayFor = monday => {
@@ -2521,10 +2540,13 @@ function motoreOre(statoSede) {
     });
     return ov;
   };
+  /* le ferie non si pagano: la casella di chi e' via quel giorno non conta */
+  const feriePerSettimana = lunIso => (cid, day) => inFerie(data, cid, isoOf(addDays(parseISO(lunIso), day)));
   const specialHoursByWeek = (() => {
     const m = {};
     if (data) (data.specialWeeks || []).forEach(w => {
-      m[w.id] = scheduleHours(w.schedule);
+      const lun = w.startDate ? isoOf(mondayOf(parseISO(w.startDate))) : '';
+      m[w.id] = scheduleHours(w.schedule, lun ? feriePerSettimana(lun) : null);
     });
     return m;
   })();
@@ -2572,6 +2594,7 @@ function motoreOre(statoSede) {
       const eAdulti = (actById[e.actId] || {}).group === 'Corsi adulti';
       const segCorsoId = (segCorsoAtt || {}).id;
       e.collabIds.forEach(cid => {
+        if (inFerie(data, cid, e.iso)) return; // quel giorno e' via: non si paga
         add(cid, e.actId, h);
         /* un corso adulti che cade su un'ora di segreteria: quella mezz'ora
            si paga con la tariffa di "Segreteria + corso adulti" */
@@ -2617,7 +2640,7 @@ function motoreOre(statoSede) {
         fine: isoOf(addDays(d, 6)),
         mese: addDays(d, 3).getMonth(),
         // mese di meta' settimana
-        map: sp ? specialHoursByWeek[sp.id] || {} : scheduleHours(mergeSchedules(data.seasonWeek, courseOverlayFor(d)))
+        map: sp ? specialHoursByWeek[sp.id] || {} : scheduleHours(mergeSchedules(data.seasonWeek, courseOverlayFor(d)), feriePerSettimana(iso))
       });
       d = addDays(d, 7);
     }
@@ -2626,11 +2649,80 @@ function motoreOre(statoSede) {
   /* Le giornate in cui un collaboratore lavora in questa sede, mese per mese:
      servono al rimborso spese viaggio, che si paga a giornata. Conta i giorni
      della settimana tipo, le voci con data e le aperture weekend. */
+  /* che cosa aveva in programma quella persona in quel giorno: serve per
+     sapere quali ore vanno sostituite quando va in ferie. Mette insieme la
+     griglia della settimana (o della settimana particolare), i corsi
+     ricorrenti e le voci con data, e unisce le mezz'ore attaccate. */
+  const fasceDelGiorno = (iso, cid) => {
+    if (!data || !iso || !cid) return [];
+    const d = parseISO(iso);
+    const lun = isoOf(mondayOf(d));
+    const giorno = (d.getDay() + 6) % 7;
+    const sh = settings.startHour;
+    const xw = (data.specialWeeks || []).find(w => w.startDate && isoOf(mondayOf(parseISO(w.startDate))) === lun);
+    const sched = xw ? xw.schedule : mergeSchedules(data.seasonWeek, courseOverlayFor(parseISO(lun)));
+    const caselle = {
+      ...((sched || {})[giorno] || {})[cid]
+    };
+    datedEvents.forEach(e => {
+      if (e.iso !== iso || !e.actId || !(e.collabIds || []).includes(cid)) return;
+      const s0 = timeToSlot(e.start, sh),
+        s1 = timeToSlot(e.end, sh);
+      if (s0 == null || s1 == null) return;
+      for (let sl = Math.max(0, s0); sl < s1; sl++) caselle[sl] = e.actId;
+    });
+    const blocchi = [];
+    Object.keys(caselle).map(Number).sort((a, b) => a - b).forEach(sl => {
+      const a = caselle[sl];
+      if (!a) return;
+      const ult = blocchi[blocchi.length - 1];
+      if (ult && ult.actId === a && ult.fine === sl) ult.fine = sl + 1;else blocchi.push({
+        actId: a,
+        dal: sl,
+        fine: sl + 1
+      });
+    });
+    return blocchi.map(b => ({
+      actId: b.actId,
+      start: slotToTime(b.dal, sh),
+      end: slotToTime(b.fine, sh),
+      ore: (b.fine - b.dal) / 2
+    }));
+  };
+  /* tutte le ore da sostituire di un mese: una riga per ogni blocco di ore di
+     chi e' in ferie, con la sostituzione gia' fatta se c'e'. */
+  const oreDaSostituire = (anno, mese) => {
+    const out = [];
+    if (!data) return out;
+    const fatte = data.sostituzioni || [];
+    Object.keys(data.vacations || {}).forEach(cid => {
+      Object.keys(data.vacations[cid] || {}).forEach(iso => {
+        if (!data.vacations[cid][iso]) return;
+        const d = parseISO(iso);
+        if (d.getFullYear() !== anno || d.getMonth() !== mese) return;
+        fasceDelGiorno(iso, cid).forEach(b => {
+          const gia = fatte.find(x => x.iso === iso && x.assente === cid && x.start === b.start && x.end === b.end);
+          out.push({
+            chiave: iso + '|' + cid + '|' + b.start,
+            iso,
+            assente: cid,
+            start: b.start,
+            end: b.end,
+            ore: b.ore,
+            actId: b.actId,
+            fatta: gia || null
+          });
+        });
+      });
+    });
+    return out.sort((a, b) => a.iso.localeCompare(b.iso) || a.start.localeCompare(b.start));
+  };
   const giornateMese = monthIdx => {
     const out = {};
     if (!data) return out;
     const segna = (cid, iso) => {
       if (!cid || !iso) return;
+      if (inFerie(data, cid, iso)) return; // in ferie: niente viaggio
       if (parseISO(iso).getMonth() !== monthIdx) return;
       (out[cid] = out[cid] || {})[iso] = 1;
     };
@@ -2773,6 +2865,8 @@ function motoreOre(statoSede) {
     specialHoursByWeek,
     datedHoursMap,
     giornateMese,
+    fasceDelGiorno,
+    oreDaSostituire,
     quanteGiornate,
     viaggioDi,
     settimaneReali,
@@ -3080,7 +3174,6 @@ function normalizeData(parsed) {
   if (!init.groupCourses) init.groupCourses = [];
   if (!init.trialCourses) init.trialCourses = [];
   if (!init.courseBreaks) init.courseBreaks = [];
-  if (!init.adultAvail) init.adultAvail = []; // disponibilita' degli istruttori per le lezioni adulti
   /* ogni ciclo di lezioni adulti ha il suo colore: a quelli di prima ne diamo uno */
   (() => {
     const usati = (init.groupCourses || []).map(c => c.color).filter(Boolean);
@@ -4277,13 +4370,20 @@ const I = {
 };
 
 /* ============================ schedule math ============================ */
-function scheduleHours(sched) {
+/* Chi e' in ferie quel giorno. Le ferie si segnano nel calendario ferie e
+   valgono per tutte le settimane, anche quelle particolari. */
+function inFerie(data, collabId, iso) {
+  return !!(data && data.vacations && data.vacations[collabId] && data.vacations[collabId][iso]);
+}
+function scheduleHours(sched, salta) {
   // -> { collabId: { actId: hours } }
+  // salta(collabId, giorno) dice quali caselle non contare: le ferie
   const res = {};
   if (!sched) return res;
   for (const day in sched) {
     const dayObj = sched[day];
     for (const cId in dayObj) {
+      if (salta && salta(cId, Number(day))) continue;
       const slots = dayObj[cId];
       for (const s in slots) {
         const aId = slots[s];
@@ -5321,6 +5421,62 @@ function App() {
         };
       });
     });
+  };
+  /* una serata libera prenotata diventa un turno: scelto l'istruttore, l'app
+     crea la lezione del corso adulti con dentro chi ha prenotato, e quell'ora
+     sparisce dal sito perche' non e' piu' libera. */
+  const [turniDaSito, setTurniDaSito] = useState({});
+  const creaTurnoDallaSera = (pr, collabId) => {
+    const m = String(pr.offerta_id || '').match(/^sera-(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})$/);
+    if (!m) return;
+    const giorno = m[1];
+    const start = m[2] + ':' + m[3];
+    const cfg = seraliCfg(data.settings);
+    const f = fasceSerali(cfg).find(x => x.start === start);
+    const end = f ? f.end : oraDaMin(pvMin(start) + (Number(cfg.durata) || 60));
+    const chi = collabs.find(c => c.id === collabId);
+    const att = (data.activities || []).find(a => a.group === 'Corsi adulti') || (data.activities || [])[0] || {};
+    const pezzi = String(pr.nome || '').trim().split(/\s+/);
+    const nome = pezzi.shift() || '';
+    const cognome = pezzi.join(' ');
+    upd(nd => {
+      nd.groupCourses = [...(nd.groupCourses || []), {
+        id: uid(),
+        category: 'adulti',
+        activityId: att.id,
+        name: '',
+        autoName: true,
+        type: 'single',
+        collabIds: [collabId],
+        daSito: true,
+        prenotazioneId: pr.id,
+        participants: [{
+          id: uid(),
+          lastName: cognome || nome,
+          firstName: cognome ? nome : '',
+          phone: pr.telefono || '',
+          email: pr.email || '',
+          notes: 'dal sito',
+          forms: false,
+          certStato: 'no',
+          cert: '',
+          fee: false
+        }],
+        lessons: [{
+          id: uid(),
+          date: giorno,
+          start,
+          end
+        }]
+      }];
+    });
+    setTurniDaSito(t => ({
+      ...t,
+      [pr.id]: chi ? chi.name : 'l\u2019istruttore'
+    }));
+    if (pr.stato === 'nuova') aggiornaPrenotazione(pr.id, {
+      stato: 'confermata'
+    }).then(() => contaNuovePren());
   };
   /* annullata o cancellata una prova, il ragazzo esce anche dal posto prova
      del corso: altrimenti resterebbe segnato di la' senza prenotazione. */
@@ -6617,6 +6773,9 @@ function App() {
   const datedCellAt = (day, collabId, slot) => datedOverlay[day] && datedOverlay[day][collabId] ? datedOverlay[day][collabId][slot] : undefined;
   const datedColorAt = (day, collabId, slot) => datedColors[day] && datedColors[day][collabId] ? datedColors[day][collabId][slot] : undefined;
   const resolveAt = (day, collabId, slot) => {
+    /* in ferie la casella resta vuota: quel giorno non lavora, e le ore le fa
+       (se c'e') chi lo sostituisce, che le ha come turno con data */
+    if (isOnVacation(collabId, day)) return undefined;
     const wk = datedCellAt(day, collabId, slot);
     if (wk) return wk;
     const ov = courseCellAt(day, collabId, slot);
@@ -6966,7 +7125,8 @@ function App() {
   const gridWeekStart = mode === 'summer' ? activeWeek && activeWeek.startDate || null : page === 'inverno' ? winMondayEff : null;
   const gridWeekMap = useMemo(() => {
     if (!data) return {};
-    const base = scheduleHours(mergeSchedules(displaySchedule || {}, overlayActive ? courseOverlay : {}));
+    /* chi e' in ferie non accumula le ore di quel giorno */
+    const base = scheduleHours(mergeSchedules(displaySchedule || {}, overlayActive ? courseOverlay : {}), gridWeekStart ? (cid, day) => inFerie(data, cid, isoOf(addDays(parseISO(gridWeekStart), day))) : null);
     if (!gridWeekStart) return base;
     const s = gridWeekStart,
       e = isoOf(addDays(parseISO(gridWeekStart), 6));
@@ -8740,9 +8900,11 @@ function App() {
         });
         const dayObj = displaySchedule && displaySchedule[d] || {};
         return [...list.map((c, ci) => {
-          const wkId = datedCellAt(d, c.id, i);
-          const ovId = wkId || courseCellAt(d, c.id, i);
-          const aId = ovId || dayObj[c.id] && dayObj[c.id][i];
+          /* in ferie la casella resta vuota: quel giorno non lavora */
+          const inVac = isOnVacation(c.id, d);
+          const wkId = inVac ? null : datedCellAt(d, c.id, i);
+          const ovId = inVac ? null : wkId || courseCellAt(d, c.id, i);
+          const aId = inVac ? null : ovId || dayObj[c.id] && dayObj[c.id][i];
           const act = aId ? actById[aId] : null;
           const isCourse = !!ovId;
           const isDated = !!wkId;
@@ -9061,6 +9223,9 @@ function App() {
     leggiPostiLiberi: leggiPostiLiberi,
     segnaProva: provaNelCorso,
     togliProva: togliProvaDalCorso,
+    creaTurnoSera: creaTurnoDallaSera,
+    istruttori: byRole(collabs, 'istruttore'),
+    turniFatti: turniDaSito,
     leggiRichieste: leggiRichieste,
     rispondi: rispondiRichiesta,
     onCambio: () => {
@@ -9217,6 +9382,34 @@ function App() {
     setVacation: setVacation,
     feriePaint: feriePaint,
     canEdit: unlocked
+  }), page === 'ferie' && /*#__PURE__*/React.createElement(SostituzioniFerie, {
+    righe: motore.oreDaSostituire(ferieMonth.getFullYear(), ferieMonth.getMonth()),
+    collabs: collabs,
+    activities: data.activities || [],
+    mese: ferieMonth.toLocaleDateString('it-IT', {
+      month: 'long',
+      year: 'numeric'
+    }),
+    canEdit: unlocked,
+    onSalva: (r, patch) => upd(nd => {
+      const chi = collabs.find(c => c.id === r.assente);
+      const resto = (nd.sostituzioni || []).filter(x => !(x.iso === r.iso && x.assente === r.assente && x.start === r.start && x.end === r.end));
+      const prima = (nd.sostituzioni || []).find(x => x.iso === r.iso && x.assente === r.assente && x.start === r.start && x.end === r.end) || {};
+      nd.sostituzioni = [...resto, {
+        id: prima.id || uid(),
+        iso: r.iso,
+        assente: r.assente,
+        assenteNome: chi ? chi.name : '',
+        start: r.start,
+        end: r.end,
+        actId: r.actId,
+        subId: patch.subId != null ? patch.subId : prima.subId,
+        subActId: patch.subActId != null ? patch.subActId : prima.subActId || r.actId
+      }];
+    }),
+    onTogli: r => upd(nd => {
+      nd.sostituzioni = (nd.sostituzioni || []).filter(x => !(x.iso === r.iso && x.assente === r.assente && x.start === r.start && x.end === r.end));
+    })
   }), page === 'riepilogo' && /*#__PURE__*/React.createElement("div", {
     className: "panel"
   }, /*#__PURE__*/React.createElement("div", {
@@ -11049,9 +11242,8 @@ function PostiPanel({
     giorni: CICLI_AVANTI
   });
   /* le disponibilità degli istruttori messe sul sito: una data a settimana */
-  const slot = slotIstruttori({
+  const slot = slotSerali({
     data,
-    actById,
     nomeSede
   });
   const nomeChi = id => {
@@ -11509,52 +11701,182 @@ function PostiPanel({
     }, statoSito(c, n), aMano != null ? /*#__PURE__*/React.createElement("div", {
       className: "muted"
     }, "numero scritto qui") : null));
-  })))), /*#__PURE__*/React.createElement("div", {
-    className: "field-label",
-    style: {
-      marginTop: 16
-    }
-  }, "Date libere degli istruttori · prossime ", SLOT_SETTIMANE, " settimane", slot.length ? /*#__PURE__*/React.createElement("span", {
-    className: "tiny muted"
-  }, ' · ' + slot.length + (slot.length === 1 ? ' data sul sito' : ' date sul sito')) : null), /*#__PURE__*/React.createElement("div", {
-    className: "tiny muted",
-    style: {
-      marginBottom: 8
-    }
-  }, "Le disponibilità con la spunta ", /*#__PURE__*/React.createElement("b", null, "«sul sito»"), " (in ", /*#__PURE__*/React.createElement("b", null, "Corsi → Corsi adulti → Istruttori e disponibilità"), ") diventano da sole, ogni settimana, date in cui può partire un corso. Se in quel giorno e a quell'ora l'istruttore ha già un corso caricato, quella data non compare. Il numero di posti si scrive sulla disponibilità; qui si può cambiare una data sola."), slot.length === 0 ? /*#__PURE__*/React.createElement("div", {
-    className: "empty"
-  }, "Nessuna disponibilità sul sito: mettila in Corsi adulti, con la spunta e i posti.") : /*#__PURE__*/React.createElement("div", {
-    className: "roster-scroll"
-  }, /*#__PURE__*/React.createElement("table", {
-    className: "rep"
-  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Data"), /*#__PURE__*/React.createElement("th", null, "Istruttore"), /*#__PURE__*/React.createElement("th", null, "Orario"), /*#__PURE__*/React.createElement("th", {
-    className: "num"
-  }, "Posti"), /*#__PURE__*/React.createElement("th", null, "Sul sito"))), /*#__PURE__*/React.createElement("tbody", null, slot.map(s => {
-    const aMano = pp.giorni[s.id];
-    const n = aMano != null ? aMano : s.posti;
-    return /*#__PURE__*/React.createElement("tr", {
-      key: s.id
-    }, /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement("b", null, giorno(s.data))), /*#__PURE__*/React.createElement("td", {
-      className: "tiny"
-    }, nomeChi(s.collabId)), /*#__PURE__*/React.createElement("td", {
-      className: "tiny"
-    }, s.orario), /*#__PURE__*/React.createElement("td", {
-      className: "num"
+  })))), (() => {
+    const sr = seraliCfg(data.settings);
+    const fasce = fasceSerali(sr);
+    const setSr = patch => upd(nd => {
+      nd.settings = {
+        ...nd.settings,
+        serali: {
+          ...seraliCfg(nd.settings),
+          ...patch
+        }
+      };
+    });
+    const giorniSu = n => {
+      const g = sr.giorni || [];
+      return g.indexOf(n) >= 0 ? g.filter(x => x !== n) : g.concat([n]).sort();
+    };
+    return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+      className: "field-label",
+      style: {
+        marginTop: 16
+      }
+    }, "Serate libere", slot.length ? /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, ' · ' + slot.length + (slot.length === 1 ? ' ora sul sito' : ' ore sul sito')) : null), /*#__PURE__*/React.createElement("div", {
+      className: "tiny muted",
+      style: {
+        marginBottom: 8
+      }
+    }, "Ogni sera, dal lunedì al venerdì, l'app tiene libere ", /*#__PURE__*/React.createElement("b", null, fasce.length, " ore"), " (", fasce.map(f => f.start).join(', '), "): sul sito sono le ore in cui può partire un corso adulti. Non serve che gli istruttori indichino le loro disponibilità. Quando qualcuno prenota, lo trovi in ", /*#__PURE__*/React.createElement("b", null, "Prenotazioni"), ": scegli lì l'istruttore e il turno si crea da solo. Un'ora in cui c'è già una lezione di un corso adulti non compare, e sparisce dal sito appena crei il turno."), !sr.acceso && /*#__PURE__*/React.createElement("div", {
+      className: "warn-box",
+      style: {
+        marginBottom: 10
+      }
+    }, /*#__PURE__*/React.createElement("b", null, "Spente."), " Sul sito non compare nessuna serata libera. Accendile qui sotto."), /*#__PURE__*/React.createElement("div", {
+      className: "years-box",
+      style: {
+        marginBottom: 10
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "years-body"
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "lesson-row",
+      style: {
+        gap: 10,
+        flexWrap: 'wrap',
+        alignItems: 'center'
+      }
+    }, /*#__PURE__*/React.createElement("label", {
+      className: "tiny muted",
+      style: {
+        display: 'inline-flex',
+        gap: 6,
+        alignItems: 'center'
+      }
     }, /*#__PURE__*/React.createElement("input", {
+      type: "checkbox",
+      checked: !!sr.acceso,
+      disabled: !canEdit,
+      onChange: e => setSr({
+        acceso: e.target.checked
+      })
+    }), /*#__PURE__*/React.createElement("b", null, "accese")), /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, "dalle"), /*#__PURE__*/React.createElement("input", {
+      type: "time",
+      className: "txt",
+      style: {
+        width: 92
+      },
+      disabled: !canEdit,
+      value: sr.dal,
+      onChange: e => setSr({
+        dal: e.target.value
+      })
+    }), /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, "ore da"), /*#__PURE__*/React.createElement("input", {
+      className: "txt rate",
+      type: "number",
+      min: "15",
+      max: "240",
+      step: "15",
+      disabled: !canEdit,
+      value: sr.durata,
+      onChange: e => setSr({
+        durata: Math.max(15, Math.min(240, parseInt(e.target.value, 10) || 60))
+      })
+    }), /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, "minuti ·"), /*#__PURE__*/React.createElement("input", {
+      className: "txt rate",
+      type: "number",
+      min: "1",
+      max: "8",
+      disabled: !canEdit,
+      value: sr.quanti,
+      onChange: e => setSr({
+        quanti: Math.max(1, Math.min(8, parseInt(e.target.value, 10) || 3))
+      })
+    }), /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, "per sera · posti"), /*#__PURE__*/React.createElement("input", {
       className: "txt rate",
       type: "number",
       min: "0",
       max: "60",
       disabled: !canEdit,
-      placeholder: String(s.posti),
-      value: aMano == null ? '' : aMano,
-      onChange: e => setGiorno(s.id, leggiCasella(e.target.value))
-    })), /*#__PURE__*/React.createElement("td", {
-      className: "tiny"
-    }, statoSito(s, n), aMano != null ? /*#__PURE__*/React.createElement("div", {
-      className: "muted"
-    }, "numero scritto qui") : null));
-  }))))), perPrimo && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
+      value: sr.posti,
+      onChange: e => setSr({
+        posti: Math.max(0, Math.min(60, parseInt(e.target.value, 10) || 0))
+      })
+    })), /*#__PURE__*/React.createElement("div", {
+      className: "lesson-row",
+      style: {
+        gap: 8,
+        marginTop: 8,
+        alignItems: 'center'
+      }
+    }, /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, "giorni"), /*#__PURE__*/React.createElement("div", {
+      className: "seg compact"
+    }, ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map((lbl, n) => /*#__PURE__*/React.createElement("button", {
+      key: n,
+      disabled: !canEdit,
+      className: (sr.giorni || []).indexOf(n) >= 0 ? 'on' : '',
+      onClick: () => setSr({
+        giorni: giorniSu(n)
+      })
+    }, lbl))), /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, "· le prossime"), /*#__PURE__*/React.createElement("input", {
+      className: "txt rate",
+      type: "number",
+      min: "1",
+      max: "26",
+      disabled: !canEdit,
+      value: sr.settimane,
+      onChange: e => setSr({
+        settimane: Math.max(1, Math.min(26, parseInt(e.target.value, 10) || 4))
+      })
+    }), /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, "settimane")))), slot.length === 0 ? /*#__PURE__*/React.createElement("div", {
+      className: "empty"
+    }, "Nessuna serata sul sito.") : /*#__PURE__*/React.createElement("div", {
+      className: "roster-scroll"
+    }, /*#__PURE__*/React.createElement("table", {
+      className: "rep"
+    }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Data"), /*#__PURE__*/React.createElement("th", null, "Ora"), /*#__PURE__*/React.createElement("th", {
+      className: "num"
+    }, "Posti"), /*#__PURE__*/React.createElement("th", null, "Sul sito"))), /*#__PURE__*/React.createElement("tbody", null, slot.map(s => {
+      const aMano = pp.giorni[s.id];
+      const n = aMano != null ? aMano : s.posti;
+      return /*#__PURE__*/React.createElement("tr", {
+        key: s.id
+      }, /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement("b", null, giorno(s.data))), /*#__PURE__*/React.createElement("td", {
+        className: "tiny"
+      }, s.start, "–", s.end), /*#__PURE__*/React.createElement("td", {
+        className: "num"
+      }, /*#__PURE__*/React.createElement("input", {
+        className: "txt rate",
+        type: "number",
+        min: "0",
+        max: "60",
+        disabled: !canEdit,
+        placeholder: String(s.posti),
+        value: aMano == null ? '' : aMano,
+        onChange: e => setGiorno(s.id, leggiCasella(e.target.value))
+      })), /*#__PURE__*/React.createElement("td", {
+        className: "tiny"
+      }, statoSito(s, n), aMano != null ? /*#__PURE__*/React.createElement("div", {
+        className: "muted"
+      }, "numero scritto qui") : null));
+    })))));
+  })()), perPrimo && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     className: "field-label",
     style: {
       marginTop: 0
@@ -11821,6 +12143,9 @@ function PrenotazioniPanel({
   leggiPostiLiberi,
   segnaProva,
   togliProva,
+  creaTurnoSera,
+  istruttori,
+  turniFatti,
   leggiRichieste,
   rispondi,
   onCambio,
@@ -11889,7 +12214,7 @@ function PrenotazioniPanel({
   const offerta = id => offerte.find(o => o.id === id) || {};
   /* il tipo della prenotazione. Il codice dell'appuntamento lo scrive l'app,
      e dice già di che cosa si tratta: «prima-» primo ingresso, «prova-» prova
-     di un corso ragazzi, «corso-» o «slot-» corso adulti. Lo guardo per primo,
+     di un corso ragazzi, «corso-», «sera-» o «slot-» corso adulti. Lo guardo per primo,
      così la riga finisce nella pagina giusta anche se l'offerta nel cloud è
      stata cancellata o è stata scritta con il tipo sbagliato. */
   const tipoDi = r => {
@@ -12137,10 +12462,34 @@ function PrenotazioniPanel({
     }, "Conferma"), canEdit && (r.stato === 'nuova' || r.stato === 'confermata') && /*#__PURE__*/React.createElement(React.Fragment, null, ' ', /*#__PURE__*/React.createElement("button", {
       className: "btn sm",
       onClick: () => segna(r, 'annullata')
-    }, "Annulla")), String(r.offerta_id || '').indexOf('slot-') === 0 && /*#__PURE__*/React.createElement("span", {
-      className: "tiny muted",
-      title: "È una data libera di un istruttore: il ciclo si crea in Corsi › Corsi adulti"
-    }, ' ', "· data libera"), canEdit && r.stato === 'confermata' && tipoDi(r) === 'prova' && /*#__PURE__*/React.createElement("span", {
+    }, "Annulla")), String(r.offerta_id || '').indexOf('sera-') === 0 && r.stato !== 'annullata' && ((turniFatti || {})[r.id] ? /*#__PURE__*/React.createElement("div", {
+      className: "tiny",
+      style: {
+        marginTop: 4
+      }
+    }, "✓ turno creato con ", (turniFatti || {})[r.id]) : canEdit && creaTurnoSera ? /*#__PURE__*/React.createElement("div", {
+      className: "lesson-row",
+      style: {
+        gap: 6,
+        marginTop: 4,
+        alignItems: 'center'
+      }
+    }, /*#__PURE__*/React.createElement("select", {
+      className: "we-sel",
+      value: "",
+      onChange: e => {
+        if (e.target.value) creaTurnoSera(r, e.target.value);
+      }
+    }, /*#__PURE__*/React.createElement("option", {
+      value: ""
+    }, "Chi lo tiene…"), (istruttori || []).map(c => /*#__PURE__*/React.createElement("option", {
+      key: c.id,
+      value: c.id
+    }, c.name))), /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, "e il turno si crea da solo")) : /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, ' ', "· serata libera")), canEdit && r.stato === 'confermata' && tipoDi(r) === 'prova' && /*#__PURE__*/React.createElement("span", {
       className: "tiny muted",
       title: "Presente o assente si segna in Corsi, sulla scheda del corso"
     }, ' ', "· in Corsi"), canEdit && cancella && /*#__PURE__*/React.createElement(React.Fragment, null, ' ', /*#__PURE__*/React.createElement("button", {
@@ -13333,96 +13682,100 @@ function cicliAdultiSito({ data, actById, nomeSede, giorni }) {
   });
   return out.sort((a, b) => a.data.localeCompare(b.data) || a.titolo.localeCompare(b.titolo));
 }
-/* ---- gli slot degli istruttori ----
-   Le disponibilita' segnate «sul sito» diventano, settimana dopo settimana, le
-   date in cui puo' partire un corso adulti. Se in quel giorno e a quell'ora
-   l'istruttore ha gia' un corso caricato, lo slot non esce. */
-const SLOT_SETTIMANE = 8;
-function istruttoreOccupato({ data, actById, glob, collabId, iso, da, a }) {
-  const d = parseISO(iso);
-  const dow = (d.getDay() + 6) % 7;
-  const i1 = pvMin(da), i2 = pvMin(a);
-  if (i1 == null || i2 == null) return false;
-  const scontro = (s, e) => {
-    const x = pvMin(s), y = pvMin(e);
-    return x != null && y != null && i1 < y && i2 > x;
-  };
-  let preso = false;
-  /* i corsi settimanali: ragazzi, agonismo, scuole */
-  (data.programCourses || []).forEach(co => {
-    if (preso) return;
-    const gg = Array.isArray(co.days) ? co.days : co.day != null ? [co.day] : [];
-    if (gg.indexOf(dow) < 0) return;
-    const cfg = (co.dayConfig || {})[dow] || {};
-    const chi = Array.isArray(cfg.collabIds) && cfg.collabIds.length ? cfg.collabIds : co.collabIds || [];
-    if (chi.indexOf(collabId) < 0) return;
-    const att = actById[co.activityId] || {};
-    if (!courseActiveOn(co, d, att.name || '', glob, att)) return;
-    if (scontro(cfg.start || co.start, cfg.end || co.end)) preso = true;
-  });
-  /* le giornate di scuole e centri estivi */
-  (data.courses || []).forEach(g => {
-    if (preso || !g || g.date !== iso) return;
-    if ((g.collabIds || []).indexOf(collabId) < 0) return;
-    if (scontro(g.start, g.end)) preso = true;
-  });
-  /* le lezioni dei cicli: corsi adulti */
+/* ---- le serate libere ----
+   Da lunedi' a venerdi' la palestra tiene libere tre ore di sera (19:30,
+   20:30, 21:30): chi vuole cominciare un corso adulti prenota una di quelle.
+   Nessuno deve indicare disponibilita': gli slot escono da soli. Quando
+   qualcuno prenota, in Prenotazioni si sceglie l'istruttore e il turno nasce
+   li'. Dove il turno c'e' gia', quell'ora sparisce dal sito. */
+const SERALI_DEF = {
+  acceso: true,
+  dal: '19:30',
+  durata: 60,
+  quanti: 3,
+  giorni: [0, 1, 2, 3, 4],
+  posti: 1,
+  settimane: 4
+};
+const seraliCfg = imp => ({
+  ...SERALI_DEF,
+  ...(imp && imp.serali && typeof imp.serali === 'object' ? imp.serali : {})
+});
+/* i minuti dalla mezzanotte scritti come 19:30 */
+const oraDaMin = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+/* le ore di una serata */
+function fasceSerali(cfg) {
+  const out = [];
+  let m = pvMin(cfg.dal);
+  if (m == null) return out;
+  const durata = Math.max(15, Math.min(240, Number(cfg.durata) || 60));
+  const quanti = Math.max(1, Math.min(8, Number(cfg.quanti) || 3));
+  for (let i = 0; i < quanti; i++) {
+    out.push({
+      start: oraDaMin(m),
+      end: oraDaMin(m + durata)
+    });
+    m += durata;
+  }
+  return out;
+}
+/* c'e' gia' una lezione di un corso adulti a quell'ora? allora niente slot */
+function seraOccupata(data, iso, start) {
+  let presa = false;
   (data.groupCourses || []).forEach(co => {
-    if (preso) return;
     (co.lessons || []).forEach(l => {
-      if (preso || !l || l.date !== iso) return;
-      const chi = Array.isArray(l.collabIds) && l.collabIds.length ? l.collabIds : co.collabIds || [];
-      if (chi.indexOf(collabId) < 0) return;
-      if (scontro(l.start, l.end)) preso = true;
+      if (presa || !l || l.date !== iso) return;
+      if (String(l.start || '').slice(0, 5) === String(start).slice(0, 5)) presa = true;
     });
   });
-  return preso;
+  return presa;
 }
-function slotIstruttori({ data, actById, nomeSede, settimane }) {
+function slotSerali({ data, nomeSede, settimane }) {
+  const cfg = seraliCfg(data.settings);
+  if (!cfg.acceso) return [];
+  const posti = Math.max(0, Math.min(60, Number(cfg.posti) || 0));
+  if (!posti) return [];
+  const gg = Array.isArray(cfg.giorni) ? cfg.giorni : SERALI_DEF.giorni;
+  const fasce = fasceSerali(cfg);
+  if (!gg.length || !fasce.length) return [];
   const out = [];
-  const glob = globalCourseWeeks(data);
   const oggi = new Date();
-  const fino = Math.max(1, Math.min(26, Number(settimane) || SLOT_SETTIMANE)) * 7;
-  (data.adultAvail || []).forEach(a => {
-    if (!a || !a.sito || !a.collabId || !a.start || !a.end) return;
-    const posti = Math.max(0, Math.min(60, Number(a.posti) || 0));
-    if (!posti) return;
-    const gg = Array.isArray(a.days) ? a.days : [];
-    if (!gg.length) return;
-    for (let i = 1; i <= fino; i++) {
-      const d = addDays(oggi, i);
-      const dow = (d.getDay() + 6) % 7;
-      if (gg.indexOf(dow) < 0) continue;
-      const iso = isoOf(d);
-      if (closureOn(data, d)) continue;
-      if (coursesOffEvent(data, d)) continue;
-      if (istruttoreOccupato({ data, actById, glob, collabId: a.collabId, iso, da: a.start, a: a.end })) continue;
+  const fino = Math.max(1, Math.min(26, Number(settimane) || Number(cfg.settimane) || 4)) * 7;
+  for (let i = 1; i <= fino; i++) {
+    const d = addDays(oggi, i);
+    const dow = (d.getDay() + 6) % 7;
+    if (gg.indexOf(dow) < 0) continue;
+    if (closureOn(data, d)) continue;
+    if (coursesOffEvent(data, d)) continue;
+    const iso = isoOf(d);
+    fasce.forEach(f => {
+      if (seraOccupata(data, iso, f.start)) return;
       out.push({
-        id: 'slot-' + a.id + '-' + iso,
-        availId: a.id,
-        collabId: a.collabId,
+        id: 'sera-' + iso + '-' + f.start.replace(':', ''),
         tipo: 'corso',
         sede: sedeSito(nomeSede),
         titolo: 'Corso adulti',
         anno_da: null,
         anno_a: null,
         data: iso,
-        orario: DAYS[dow].toLowerCase() + ' ' + a.start + ' \u2013 ' + a.end,
+        orario: DAYS[dow].toLowerCase() + ' ' + f.start + ' \u2013 ' + f.end,
+        start: f.start,
+        end: f.end,
         posti
       });
-    }
-  });
-  return out.sort((x, y) => x.data.localeCompare(y.data) || x.orario.localeCompare(y.orario));
+    });
+  }
+  return out;
 }
 /* il tipo di un appuntamento si legge gia' dal suo codice, che lo scrive
    l'app: «prima-» primo ingresso, «prova-» prova di un corso ragazzi,
-   «corso-» e «slot-» corso adulti. Serve a mettere la prenotazione nella
+   «corso-» e «sera-» corso adulti. Serve a mettere la prenotazione nella
    pagina giusta anche quando l'offerta nel cloud non c'e' piu'. */
 function tipoDalCodiceOfferta(id) {
   const x = String(id || '');
   if (x.indexOf('prima-') === 0) return 'prima_volta';
   if (x.indexOf('prova-') === 0) return 'prova';
-  if (x.indexOf('corso-') === 0 || x.indexOf('slot-') === 0) return 'corso';
+  if (x.indexOf('corso-') === 0 || x.indexOf('sera-') === 0 || x.indexOf('slot-') === 0) return 'corso';
   return '';
 }
 /* le righe che vanno davvero pubblicate: prove con posti + cicli adulti accesi.
@@ -13446,10 +13799,9 @@ function vociOfferte({ data, actById, nomeSede, giorni }) {
     if (!(n > 0)) return;
     out.push(soloColonneSito({ ...c, posti: n }));
   });
-  /* gli slot degli istruttori disponibili: una data a settimana */
-  slotIstruttori({
+  /* le serate libere: tre ore a sera, da lunedi' a venerdi' */
+  slotSerali({
     data,
-    actById,
     nomeSede
   }).forEach(s => {
     const aMano = pp.giorni[s.id];
@@ -16090,6 +16442,131 @@ function initials(name) {
   const p = (name || '').trim().split(/\s+/);
   return ((p[0] || '').slice(0, 1) + (p[1] || '').slice(0, 1) || '?').toUpperCase();
 }
+/* ---- Le sostituzioni delle ferie ----
+   Sotto il calendario delle ferie: per ogni blocco di ore di chi è via nel
+   mese che si sta guardando, si sceglie chi lo sostituisce e con quale
+   attività (magari era tracciatura e viene coperta con ore di segreteria).
+   La sostituzione diventa un turno con data: entra nella griglia dei turni e
+   nelle ore da pagare di chi sostituisce, mentre a chi è in ferie quelle ore
+   non vengono più contate. */
+function SostituzioniFerie({
+  righe,
+  collabs,
+  activities,
+  mese,
+  onSalva,
+  onTogli,
+  canEdit
+}) {
+  const nomeDi = id => {
+    const c = (collabs || []).find(x => x.id === id);
+    return c ? c.name : '—';
+  };
+  const attDi = id => (activities || []).find(a => a.id === id) || null;
+  const nomeAtt = id => {
+    const a = attDi(id);
+    return a ? a.name : '—';
+  };
+  const giornoDi = iso => parseISO(iso).toLocaleDateString('it-IT', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long'
+  });
+  const quante = righe.length;
+  const scoperte = righe.filter(r => !r.fatta).length;
+  const oreTot = righe.reduce((s, r) => s + r.ore, 0);
+  /* le attività in ordine di gruppo, come nel resto dell'app */
+  const perGruppo = [];
+  (activities || []).forEach(a => {
+    const g = a.group || 'Altro';
+    let v = perGruppo.find(x => x.g === g);
+    if (!v) perGruppo.push(v = {
+      g,
+      att: []
+    });
+    v.att.push(a);
+  });
+  return /*#__PURE__*/React.createElement("div", {
+    className: "panel",
+    style: {
+      marginTop: 14
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "panel-head"
+  }, /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    className: "panel-title"
+  }, "Ore da sostituire"), /*#__PURE__*/React.createElement("div", {
+    className: "panel-sub"
+  }, quante === 0 ? 'Nessuno è in ferie in ' + mese + ', o chi è via non aveva ore in quei giorni.' : quante + (quante === 1 ? ' turno' : ' turni') + ' · ' + fmtH(oreTot) + ' in tutto · ' + (scoperte === 0 ? 'tutti coperti' : scoperte + (scoperte === 1 ? ' ancora scoperto' : ' ancora scoperti'))))), quante > 0 && /*#__PURE__*/React.createElement("div", {
+    className: "panel-body"
+  }, /*#__PURE__*/React.createElement("div", {
+    className: "tiny muted",
+    style: {
+      marginBottom: 10
+    }
+  }, "Sono le ore che aveva in programma chi è in ferie: griglia della settimana, corsi, tracciature e pulizie. Scegli chi le fa al posto suo e con quale attività: il turno entra nella ", /*#__PURE__*/React.createElement("b", null, "tabella dei turni"), " in quel giorno e le ore finiscono nei ", /*#__PURE__*/React.createElement("b", null, "pagamenti"), " di chi sostituisce. A chi è in ferie quelle ore non vengono più conteggiate."), /*#__PURE__*/React.createElement("div", {
+    className: "roster-scroll"
+  }, /*#__PURE__*/React.createElement("table", {
+    className: "rep"
+  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Giorno"), /*#__PURE__*/React.createElement("th", null, "In ferie"), /*#__PURE__*/React.createElement("th", null, "Ore"), /*#__PURE__*/React.createElement("th", null, "Attività"), /*#__PURE__*/React.createElement("th", null, "Chi sostituisce"), /*#__PURE__*/React.createElement("th", null, "Con quale attività"), /*#__PURE__*/React.createElement("th", null))), /*#__PURE__*/React.createElement("tbody", null, righe.map(r => {
+    const f = r.fatta;
+    const att = attDi(r.actId);
+    return /*#__PURE__*/React.createElement("tr", {
+      key: r.chiave,
+      className: f ? '' : 'da-fare'
+    }, /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement("b", null, giornoDi(r.iso))), /*#__PURE__*/React.createElement("td", {
+      className: "tiny"
+    }, nomeDi(r.assente)), /*#__PURE__*/React.createElement("td", {
+      className: "tiny mono"
+    }, r.start, "–", r.end, /*#__PURE__*/React.createElement("div", {
+      className: "muted"
+    }, fmtH(r.ore))), /*#__PURE__*/React.createElement("td", {
+      className: "tiny"
+    }, att && /*#__PURE__*/React.createElement("span", {
+      style: {
+        display: 'inline-block',
+        width: 8,
+        height: 8,
+        borderRadius: 99,
+        background: att.color,
+        marginRight: 6,
+        verticalAlign: 'middle'
+      }
+    }), nomeAtt(r.actId)), /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement("select", {
+      className: "we-sel",
+      disabled: !canEdit,
+      value: f ? f.subId : '',
+      onChange: e => e.target.value ? onSalva(r, {
+        subId: e.target.value,
+        subActId: f && f.subActId || r.actId
+      }) : onTogli(r)
+    }, /*#__PURE__*/React.createElement("option", {
+      value: ""
+    }, "— scoperto —"), (collabs || []).filter(c => c.id !== r.assente).map(c => /*#__PURE__*/React.createElement("option", {
+      key: c.id,
+      value: c.id
+    }, c.name)))), /*#__PURE__*/React.createElement("td", null, /*#__PURE__*/React.createElement("select", {
+      className: "we-sel",
+      disabled: !canEdit || !f,
+      value: f ? f.subActId : r.actId,
+      onChange: e => onSalva(r, {
+        subId: f ? f.subId : '',
+        subActId: e.target.value
+      })
+    }, perGruppo.map(g => /*#__PURE__*/React.createElement("optgroup", {
+      key: g.g,
+      label: g.g
+    }, g.att.map(a => /*#__PURE__*/React.createElement("option", {
+      key: a.id,
+      value: a.id
+    }, a.name)))))), /*#__PURE__*/React.createElement("td", null, f && canEdit && /*#__PURE__*/React.createElement("button", {
+      className: "iconbtn del",
+      title: "Togli la sostituzione",
+      onClick: () => onTogli(r)
+    }, I.trash)));
+  }))))));
+}
+
 function FeriePanel({
   collabs,
   vacations,
@@ -19499,31 +19976,8 @@ function CourseGroupPanel({
   const toggleIn = (arr, id) => arr.includes(id) ? arr.filter(x => x !== id) : [...arr, id];
   const [openId, setOpenId] = useState(null);
   const [view, setView] = useState('table'); // table = prospetto iscritti | manage = gestione corsi
-  const [openAvail, setOpenAvail] = useState(false);
   const [esitoSito, setEsitoSito] = useState(''); // «l'ho messo sul sito», dopo la creazione
   /* disponibilita' degli istruttori per le lezioni adulti */
-  const avail = data.adultAvail || [];
-  const addAvail = () => upd(nd => {
-    nd.adultAvail = [...(nd.adultAvail || []), {
-      id: uid(),
-      collabId: '',
-      days: [],
-      start: '18:00',
-      end: '21:00',
-      sito: false,
-      posti: 6,
-      note: ''
-    }];
-  });
-  const setAvail = (id, patch) => upd(nd => {
-    nd.adultAvail = (nd.adultAvail || []).map(x => x.id === id ? {
-      ...x,
-      ...patch
-    } : x);
-  });
-  const removeAvail = id => upd(nd => {
-    nd.adultAvail = (nd.adultAvail || []).filter(x => x.id !== id);
-  });
   /* annate (anni di nascita) previste da ogni tipologia di corso */
   const yearsOfCourse = (co, a) => yearsOf(a);
   const yearsLabelCourse = (co, a) => {
@@ -20634,139 +21088,6 @@ function CourseGroupPanel({
   }, I.plus, " Crea le partenze"), /*#__PURE__*/React.createElement("span", {
     className: "tiny muted"
   }, partenzeRic().length ? 'Dal ' + parseISO(partenzeRic()[0]).toLocaleDateString('it-IT') + ' al ' + parseISO(partenzeRic()[partenzeRic().length - 1]).toLocaleDateString('it-IT') + ', una a settimana.' : 'Scegli il corso qui sopra e la data della prima partenza.'))))),
-  /* ---- istruttori disponibili (solo corsi adulti) ---- */
-  !recurring && category === 'adulti' && /*#__PURE__*/React.createElement("div", {
-    className: "years-box",
-    style: {
-      marginBottom: 16
-    }
-  }, /*#__PURE__*/React.createElement("button", {
-    className: "years-head",
-    onClick: () => setOpenAvail(v => !v)
-  }, /*#__PURE__*/React.createElement("span", {
-    className: "course-card-chev" + (openAvail ? ' open' : '')
-  }, I.chev), "Istruttori e disponibilit\u00e0", /*#__PURE__*/React.createElement("span", {
-    className: "years-summary"
-  }, avail.length ? avail.map(x => {
-    const cl = collabs.find(y => y.id === x.collabId);
-    return (cl ? cl.name : '\u2014') + ' ' + (x.days || []).map(d => DAYS_SHORT[d]).join('/');
-  }).join(' \u00b7 ') : 'nessuna indicata')), openAvail && /*#__PURE__*/React.createElement("div", {
-    className: "years-body"
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "tiny muted",
-    style: {
-      marginBottom: 8
-    }
-  }, "Chi tiene le lezioni per adulti e quando \u00e8 disponibile: serve a scegliere le date di un ciclo senza doverlo chiedere ogni volta. Con la spunta ", /*#__PURE__*/React.createElement("b", null, "sul sito"), " la disponibilit\u00e0 diventa, ogni settimana, una data in cui pu\u00f2 partire un corso: se in quel giorno e a quell\u2019ora l\u2019istruttore ha gi\u00e0 un corso, quella data non compare."), avail.length === 0 && /*#__PURE__*/React.createElement("div", {
-    className: "tiny muted",
-    style: {
-      marginBottom: 8
-    }
-  }, "Nessuna disponibilit\u00e0 registrata."), avail.map(x => /*#__PURE__*/React.createElement("div", {
-    key: x.id,
-    className: "daycfg-row"
-  }, canEdit2 ? /*#__PURE__*/React.createElement("select", {
-    className: "we-sel",
-    style: {
-      minWidth: 150
-    },
-    value: x.collabId,
-    onChange: e => setAvail(x.id, {
-      collabId: e.target.value
-    })
-  }, /*#__PURE__*/React.createElement("option", {
-    value: ""
-  }, "\u2014 istruttore \u2014"), collabs.map(cl => /*#__PURE__*/React.createElement("option", {
-    key: cl.id,
-    value: cl.id
-  }, cl.name))) : /*#__PURE__*/React.createElement("span", {
-    className: "daycfg-name"
-  }, (collabs.find(y => y.id === x.collabId) || {}).name || '\u2014'), /*#__PURE__*/React.createElement("div", {
-    className: "day-chips"
-  }, DAYS.map((d, i) => canEdit2 ? /*#__PURE__*/React.createElement("button", {
-    key: i,
-    className: 'mini-chip' + ((x.days || []).includes(i) ? ' on' : ''),
-    onClick: () => setAvail(x.id, {
-      days: toggleIn(x.days || [], i)
-    })
-  }, DAYS_SHORT[i]) : (x.days || []).includes(i) ? /*#__PURE__*/React.createElement("span", {
-    key: i,
-    className: "mini-chip on",
-    style: {
-      cursor: 'default'
-    }
-  }, DAYS_SHORT[i]) : null)), canEdit2 ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("input", {
-    className: "txt",
-    type: "time",
-    style: {
-      width: 96
-    },
-    value: x.start || '',
-    onChange: e => setAvail(x.id, {
-      start: e.target.value
-    })
-  }), /*#__PURE__*/React.createElement("span", {
-    className: "tiny muted"
-  }, "\u2013"), /*#__PURE__*/React.createElement("input", {
-    className: "txt",
-    type: "time",
-    style: {
-      width: 96
-    },
-    value: x.end || '',
-    onChange: e => setAvail(x.id, {
-      end: e.target.value
-    })
-  }), /*#__PURE__*/React.createElement("input", {
-    className: "txt",
-    style: {
-      flex: 1,
-      minWidth: 110
-    },
-    placeholder: "Note (es. non a settimane alterne)",
-    value: x.note || '',
-    onChange: e => setAvail(x.id, {
-      note: e.target.value
-    })
-  }), /*#__PURE__*/React.createElement("label", {
-    className: "tiny muted",
-    style: {
-      display: 'inline-flex',
-      gap: 5,
-      alignItems: 'center',
-      whiteSpace: 'nowrap'
-    },
-    title: "Mettila sul sito: ogni settimana diventa una data in cui pu\u00f2 partire un corso"
-  }, /*#__PURE__*/React.createElement("input", {
-    type: "checkbox",
-    checked: !!x.sito,
-    onChange: e => setAvail(x.id, {
-      sito: e.target.checked,
-      posti: e.target.checked && !x.posti ? 6 : x.posti
-    })
-  }), "sul sito", /*#__PURE__*/React.createElement("input", {
-    className: "txt rate",
-    type: "number",
-    min: "0",
-    max: "60",
-    disabled: !x.sito,
-    value: x.posti == null ? '' : x.posti,
-    onChange: e => setAvail(x.id, {
-      posti: e.target.value === '' ? 0 : Math.max(0, Math.min(60, parseInt(e.target.value, 10) || 0))
-    })
-  }), "posti"), /*#__PURE__*/React.createElement("button", {
-    className: "iconbtn del",
-    title: "Rimuovi",
-    onClick: () => removeAvail(x.id)
-  }, I.trash)) : /*#__PURE__*/React.createElement("span", {
-    className: "tiny"
-  }, x.start, "\u2013", x.end, x.note ? ' \u00b7 ' + x.note : '', x.sito && x.posti > 0 ? ' \u00b7 sul sito, ' + x.posti + ' posti' : ''))), canEdit2 && /*#__PURE__*/React.createElement("button", {
-    className: "btn sm",
-    style: {
-      marginTop: 4
-    },
-    onClick: addAvail
-  }, I.plus, " Aggiungi istruttore"))),
   /* ---- calendario (solo modalità lezioni) ---- */
   !recurring && /*#__PURE__*/React.createElement("div", {
     className: "cal-wrap"
