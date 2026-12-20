@@ -1283,7 +1283,7 @@ function pushBackup(dataObj) {
 }
 /* numero di versione: compare accanto al titolo, serve a capire al volo se il
    file aperto e' quello aggiornato */
-const VERSIONE = 'v5.0';
+const VERSIONE = 'v5.1';
 const DEVICE_NAME_KEY = 'palestra_turni_device_name';
 const ME_KEY = 'palestra_turni_me'; // collaboratore di questo dispositivo, per la vista "i miei turni"
 const SOLOMIE_KEY = 'palestra_turni_solo_mie'; // interruttore fra i propri turni e tutti
@@ -2482,11 +2482,16 @@ function motoreOre(statoSede) {
       if (!x || !x.iso || !x.subId || !x.subActId || !x.start || !x.end) return;
       /* se le ferie sono state tolte, la sostituzione non vale piu' */
       if (!inFerie(data, x.assente, x.iso)) return;
+      /* puo' coprire solo una parte delle ore: vale l'orario scritto sulla
+         sostituzione, se c'e' */
+      const da = x.subStart || x.start;
+      const a2 = x.subEnd || x.end;
+      if (pvMin(a2) <= pvMin(da)) return;
       out.push({
         iso: x.iso,
         date: parseISO(x.iso),
-        start: x.start,
-        end: x.end,
+        start: da,
+        end: a2,
         actId: x.subActId,
         collabIds: [x.subId],
         label: 'sostituisce ' + (x.assenteNome || 'chi e\u2019 in ferie')
@@ -9404,7 +9409,10 @@ function App() {
         end: r.end,
         actId: r.actId,
         subId: patch.subId != null ? patch.subId : prima.subId,
-        subActId: patch.subActId != null ? patch.subActId : prima.subActId || r.actId
+        subActId: patch.subActId != null ? patch.subActId : prima.subActId || r.actId,
+        /* l'orario coperto: dentro al blocco e con la fine dopo l'inizio */
+        subStart: dentroAlBlocco(patch.subStart != null ? patch.subStart : prima.subStart || r.start, r),
+        subEnd: dentroAlBlocco(patch.subEnd != null ? patch.subEnd : prima.subEnd || r.end, r)
       }];
     }),
     onTogli: r => upd(nd => {
@@ -16442,6 +16450,14 @@ function initials(name) {
   const p = (name || '').trim().split(/\s+/);
   return ((p[0] || '').slice(0, 1) + (p[1] || '').slice(0, 1) || '?').toUpperCase();
 }
+/* un orario di sostituzione non puo' uscire dal blocco di ore da coprire */
+function dentroAlBlocco(hhmm, r) {
+  const m = pvMin(hhmm);
+  const a = pvMin(r.start),
+    b = pvMin(r.end);
+  if (m == null || a == null || b == null) return hhmm;
+  return m < a ? r.start : m > b ? r.end : hhmm;
+}
 /* ---- Le sostituzioni delle ferie ----
    Sotto il calendario delle ferie: per ogni blocco di ore di chi è via nel
    mese che si sta guardando, si sceglie chi lo sostituisce e con quale
@@ -16475,6 +16491,13 @@ function SostituzioniFerie({
   const quante = righe.length;
   const scoperte = righe.filter(r => !r.fatta).length;
   const oreTot = righe.reduce((s, r) => s + r.ore, 0);
+  /* le ore davvero coperte: una sostituzione può coprire solo una parte */
+  const oreCoperteTot = righe.reduce((s, r) => {
+    if (!r.fatta) return s;
+    const d1 = pvMin(r.fatta.subStart || r.start),
+      d2 = pvMin(r.fatta.subEnd || r.end);
+    return s + Math.max(0, (d2 - d1) / 60);
+  }, 0);
   /* le attività in ordine di gruppo, come nel resto dell'app */
   const perGruppo = [];
   (activities || []).forEach(a => {
@@ -16497,20 +16520,27 @@ function SostituzioniFerie({
     className: "panel-title"
   }, "Ore da sostituire"), /*#__PURE__*/React.createElement("div", {
     className: "panel-sub"
-  }, quante === 0 ? 'Nessuno è in ferie in ' + mese + ', o chi è via non aveva ore in quei giorni.' : quante + (quante === 1 ? ' turno' : ' turni') + ' · ' + fmtH(oreTot) + ' in tutto · ' + (scoperte === 0 ? 'tutti coperti' : scoperte + (scoperte === 1 ? ' ancora scoperto' : ' ancora scoperti'))))), quante > 0 && /*#__PURE__*/React.createElement("div", {
+  }, quante === 0 ? 'Nessuno è in ferie in ' + mese + ', o chi è via non aveva ore in quei giorni.' : quante + (quante === 1 ? ' turno' : ' turni') + ' · ' + fmtH(oreTot) + ' in tutto · ' + (scoperte === 0 ? 'tutti coperti' : scoperte + (scoperte === 1 ? ' ancora scoperto' : ' ancora scoperti')) + (oreCoperteTot > 0 && oreCoperteTot < oreTot ? ' · ' + fmtH(oreCoperteTot) + ' coperte' : '')))), quante > 0 && /*#__PURE__*/React.createElement("div", {
     className: "panel-body"
   }, /*#__PURE__*/React.createElement("div", {
     className: "tiny muted",
     style: {
       marginBottom: 10
     }
-  }, "Sono le ore che aveva in programma chi è in ferie: griglia della settimana, corsi, tracciature e pulizie. Scegli chi le fa al posto suo e con quale attività: il turno entra nella ", /*#__PURE__*/React.createElement("b", null, "tabella dei turni"), " in quel giorno e le ore finiscono nei ", /*#__PURE__*/React.createElement("b", null, "pagamenti"), " di chi sostituisce. A chi è in ferie quelle ore non vengono più conteggiate."), /*#__PURE__*/React.createElement("div", {
+  }, "Sono le ore che aveva in programma chi è in ferie: griglia della settimana, corsi, tracciature e pulizie. Scegli chi le fa al posto suo e con quale attività: il turno entra nella ", /*#__PURE__*/React.createElement("b", null, "tabella dei turni"), " in quel giorno e le ore finiscono nei ", /*#__PURE__*/React.createElement("b", null, "pagamenti"), " di chi sostituisce. A chi è in ferie quelle ore non vengono più conteggiate. Se non serve coprire tutto, stringi l'orario in ", /*#__PURE__*/React.createElement("b", null, "«da / a»"), ": si paga solo quello."), /*#__PURE__*/React.createElement("div", {
     className: "roster-scroll"
   }, /*#__PURE__*/React.createElement("table", {
     className: "rep"
-  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Giorno"), /*#__PURE__*/React.createElement("th", null, "In ferie"), /*#__PURE__*/React.createElement("th", null, "Ore"), /*#__PURE__*/React.createElement("th", null, "Attività"), /*#__PURE__*/React.createElement("th", null, "Chi sostituisce"), /*#__PURE__*/React.createElement("th", null, "Con quale attività"), /*#__PURE__*/React.createElement("th", null))), /*#__PURE__*/React.createElement("tbody", null, righe.map(r => {
+  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", null, /*#__PURE__*/React.createElement("th", null, "Giorno"), /*#__PURE__*/React.createElement("th", null, "In ferie"), /*#__PURE__*/React.createElement("th", null, "Ore"), /*#__PURE__*/React.createElement("th", null, "Attività"), /*#__PURE__*/React.createElement("th", null, "Chi sostituisce"), /*#__PURE__*/React.createElement("th", null, "Con quale attività"), /*#__PURE__*/React.createElement("th", null, "Da / a"), /*#__PURE__*/React.createElement("th", null))), /*#__PURE__*/React.createElement("tbody", null, righe.map(r => {
     const f = r.fatta;
     const att = attDi(r.actId);
+    /* di solito si copre tutto il blocco, ma non sempre: si può
+       restringere l'orario, perché in certi momenti non serve
+       che ci sia qualcuno */
+    const da = f && f.subStart || r.start;
+    const a = f && f.subEnd || r.end;
+    const oreCoperte = Math.max(0, (pvMin(a) - pvMin(da)) / 60);
+    const tutto = da === r.start && a === r.end;
     return /*#__PURE__*/React.createElement("tr", {
       key: r.chiave,
       className: f ? '' : 'da-fare'
@@ -16559,7 +16589,42 @@ function SostituzioniFerie({
     }, g.att.map(a => /*#__PURE__*/React.createElement("option", {
       key: a.id,
       value: a.id
-    }, a.name)))))), /*#__PURE__*/React.createElement("td", null, f && canEdit && /*#__PURE__*/React.createElement("button", {
+    }, a.name)))))), /*#__PURE__*/React.createElement("td", null, f ? /*#__PURE__*/React.createElement("div", {
+      className: "lesson-row",
+      style: {
+        gap: 4,
+        alignItems: 'center'
+      }
+    }, /*#__PURE__*/React.createElement("input", {
+      type: "time",
+      className: "txt",
+      style: {
+        width: 104
+      },
+      disabled: !canEdit,
+      value: da,
+      onChange: e => onSalva(r, {
+        subStart: e.target.value
+      })
+    }), /*#__PURE__*/React.createElement("input", {
+      type: "time",
+      className: "txt",
+      style: {
+        width: 104
+      },
+      disabled: !canEdit,
+      value: a,
+      onChange: e => onSalva(r, {
+        subEnd: e.target.value
+      })
+    }), !tutto && /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted",
+      style: {
+        whiteSpace: 'nowrap'
+      }
+    }, fmtH(oreCoperte), " su ", fmtH(r.ore))) : /*#__PURE__*/React.createElement("span", {
+      className: "tiny muted"
+    }, "tutte le ore")), /*#__PURE__*/React.createElement("td", null, f && canEdit && /*#__PURE__*/React.createElement("button", {
       className: "iconbtn del",
       title: "Togli la sostituzione",
       onClick: () => onTogli(r)
