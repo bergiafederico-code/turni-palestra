@@ -853,7 +853,16 @@ td.num.diff-giu{color:var(--accent-ink);font-weight:600;}
   Per aggiornare il sito: caricare questo file come index.html su Netlify.
   ============================================================================
 --><div id="root"></div>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2"></script>
+<script>
+/* La versione e' fissata apposta: senza numero ogni computer si tiene quella
+   che aveva scaricato l'ultima volta, e due macchine con la stessa chiave si
+   comportano in modo diverso. Se la versione fissata non arrivasse, ripiego
+   sull'ultima disponibile, cosi' l'app parte lo stesso. */
+if (!window.supabase) {
+  document.write('<scr' + 'ipt src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></scr' + 'ipt>');
+}
+</script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
@@ -1283,7 +1292,7 @@ function pushBackup(dataObj) {
 }
 /* numero di versione: compare accanto al titolo, serve a capire al volo se il
    file aperto e' quello aggiornato */
-const VERSIONE = 'v5.3';
+const VERSIONE = 'v5.5';
 const DEVICE_NAME_KEY = 'palestra_turni_device_name';
 const ME_KEY = 'palestra_turni_me'; // collaboratore di questo dispositivo, per la vista "i miei turni"
 const SOLOMIE_KEY = 'palestra_turni_solo_mie'; // interruttore fra i propri turni e tutti
@@ -1908,8 +1917,7 @@ function formaChiave(k) {
     return { tipo: 'segreta', ok: false, grave: true, lung: s.length, inizio: s.slice(0, 14),
       dice: 'ATTENZIONE: questa è una chiave SEGRETA del server, non deve stare nell’app. Una chiave segreta salta tutte le regole di protezione del database. Toglila subito da qui e falla rigenerare su Supabase, perché è rimasta scritta su questo computer.' };
   if (s.indexOf('sb_publishable_') === 0)
-    return { tipo: 'nuova', ok: false, lung: s.length, inizio: s.slice(0, 18),
-      dice: 'È una chiave pubblica del formato nuovo di Supabase. L’app per ora vuole la chiave «anon» vecchia: quella lunghissima che comincia con eyJ.' };
+    return { tipo: 'nuova', ok: true, lung: s.length, inizio: s.slice(0, 18), dice: '' };
   if (s.split('.').length === 3 && s.indexOf('eyJ') === 0)
     return { tipo: 'vecchia', ok: true, lung: s.length, inizio: s.slice(0, 8), dice: '' };
   return { tipo: 'strana', ok: false, lung: s.length, inizio: s.slice(0, 10),
@@ -6214,6 +6222,13 @@ function App() {
       key: (key || '').trim()
     };
     if (!cfg.url || !cfg.key) return;
+    /* la chiave segreta del server non deve mai finire qui: salta le regole
+       di protezione del database */
+    if (cfg.key.indexOf('sb_secret_') === 0) {
+      setCloudStatus('error');
+      setCloudErr('Questa \u00e8 la chiave segreta del server: nell\u2019app ci va la chiave pubblica.');
+      return;
+    }
     try {
       window.localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify(cfg));
     } catch (e) {}
@@ -6258,6 +6273,23 @@ function App() {
     setSession(null);
     setCloudActive(false);
     setCloudStatus(cloudCfg ? 'connecting' : 'off');
+  };
+  /* Ripulisce l'accesso salvato SOLO in questo browser. Serve quando il
+     dispositivo si e' impuntato: capita che restino in memoria i pezzi di un
+     accesso vecchio, scritti da una versione precedente della libreria di
+     Supabase, e che «Esci» non li porti via. Tocca solo le voci dell'accesso
+     (sb-…): i dati dell'app e l'indirizzo del progetto restano dove sono. */
+  const cloudPulisciAccesso = async () => {
+    const c = clientRef.current;
+    if (c) {
+      try { await c.auth.signOut({ scope: 'local' }); } catch (e) {}
+    }
+    try {
+      Object.keys(window.localStorage)
+        .filter(k => k.indexOf('sb-') === 0 || k.indexOf('supabase.auth') === 0)
+        .forEach(k => window.localStorage.removeItem(k));
+    } catch (e) {}
+    try { window.location.reload(); } catch (e) {}
   };
   /* Questo invece butta fuori tutti i dispositivi: serve se si perde un
      telefono o un computer. Sta solo nell'area privata. */
@@ -9848,6 +9880,7 @@ function App() {
     onLogin: cloudLogin,
     onLogout: cloudLogout,
     onLogoutAll: cloudLogoutTutti,
+    onPulisciAccesso: cloudPulisciAccesso,
     onRefresh: cloudRefresh,
     onRemoveConfig: cloudRemoveConfig,
     deviceName: deviceName,
@@ -27405,6 +27438,7 @@ function AccountModal({
   onLogin,
   onLogout,
   onLogoutAll,
+  onPulisciAccesso,
   onRefresh,
   onRemoveConfig,
   deviceName,
@@ -27446,7 +27480,7 @@ function AccountModal({
     style: {
       marginTop: 0
     }
-  }, "Collega un progetto Supabase gratuito per usare gli stessi dati da più computer. Incolla qui i due valori del tuo progetto (Impostazioni → API)."), /*#__PURE__*/React.createElement("div", {
+  }, "Collega un progetto Supabase gratuito per usare gli stessi dati da più computer. Incolla qui i due valori del tuo progetto: su Supabase stanno in Settings › API Keys."), /*#__PURE__*/React.createElement("div", {
     className: "field-label"
   }, "URL del progetto"), /*#__PURE__*/React.createElement("input", {
     className: "txt",
@@ -27460,24 +27494,35 @@ function AccountModal({
     }
   }, "Deve finire con ", /*#__PURE__*/React.createElement("b", null, ".supabase.co"), " (non il link della dashboard). Es. https://abcd1234.supabase.co"), /*#__PURE__*/React.createElement("div", {
     className: "field-label"
-  }, "Chiave pubblica (anon key)"), /*#__PURE__*/React.createElement("input", {
+  }, "Chiave pubblica del progetto"), /*#__PURE__*/React.createElement("input", {
     className: "txt",
-    placeholder: "eyJhbGciOi...",
+    placeholder: "sb_publishable_... oppure eyJhbGciOi...",
     value: key,
     onChange: e => setKey(e.target.value)
-  }), /*#__PURE__*/React.createElement("button", {
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "tiny muted",
+    style: {
+      marginTop: 4
+    }
+  }, "Vanno bene tutte e due: la ", /*#__PURE__*/React.createElement("b", null, "publishable"), " nuova (", /*#__PURE__*/React.createElement("code", null, "sb_publishable_…"), ") o la ", /*#__PURE__*/React.createElement("b", null, "anon"), " vecchia (", /*#__PURE__*/React.createElement("code", null, "eyJ…"), "). Su Supabase stanno in Settings › API Keys. Mai la chiave segreta del server (", /*#__PURE__*/React.createElement("code", null, "sb_secret_…"), ")."), /*#__PURE__*/React.createElement("button", {
     className: "btn primary",
     style: {
       marginTop: 12
     },
     disabled: !url.trim() || !key.trim(),
-    onClick: () => onSaveConfig(url, key)
+    onClick: () => {
+      if (key.trim().indexOf('sb_secret_') === 0) {
+        alert('Questa è la chiave SEGRETA del server: non va messa nell’app, perché salta tutte le regole di protezione del database. Serve la chiave pubblica: sb_publishable_… oppure la anon che comincia con eyJ.');
+        return;
+      }
+      onSaveConfig(url, key);
+    }
   }, "Collega progetto"), /*#__PURE__*/React.createElement("div", {
     className: "tiny muted",
     style: {
       marginTop: 10
     }
-  }, "La chiave “anon” è pubblica e sicura da inserire: i dati restano protetti dal login e dalle regole del database.")) : !session ? /*#__PURE__*/React.createElement(React.Fragment, null, usciteTutte && /*#__PURE__*/React.createElement("div", {
+  }, "La chiave pubblica è sicura da inserire: i dati restano protetti dal login e dalle regole del database.")) : !session ? /*#__PURE__*/React.createElement(React.Fragment, null, usciteTutte && /*#__PURE__*/React.createElement("div", {
     className: "warn-box",
     style: {
       marginBottom: 10
@@ -27539,7 +27584,7 @@ function AccountModal({
     className: "tiny muted"
   }, status === 'saving' ? 'Salvataggio in corso…' : status === 'online' ? 'Sincronizzato' : status === 'error' ? 'Errore: ' + (err || '') : 'In connessione…'))), status === 'error' && (() => {
     const f = formaChiave(cfg && cfg.key);
-    const comeSta = f.tipo === 'manca' ? 'manca' : f.tipo === 'vecchia' ? 'quella giusta (anon, eyJ…)' : f.tipo === 'segreta' ? 'una chiave SEGRETA del server (' + f.inizio + '…)' : f.tipo === 'nuova' ? 'formato nuovo (' + f.inizio + '…)' : 'non riconosciuta (' + f.inizio + '…)';
+    const comeSta = f.tipo === 'manca' ? 'manca' : f.tipo === 'vecchia' ? 'quella giusta (anon, eyJ…)' : f.tipo === 'segreta' ? 'una chiave SEGRETA del server (' + f.inizio + '…)' : f.tipo === 'nuova' ? 'quella giusta (pubblica nuova, sb_publishable_…)' : 'non riconosciuta (' + f.inizio + '…)';
     return /*#__PURE__*/React.createElement("div", {
       className: "warn-box",
       style: {
@@ -27566,7 +27611,15 @@ function AccountModal({
       style: {
         marginTop: 4
       }
-    }, f.ok ? "La chiave va bene, quindi è l’accesso di questo dispositivo a essersi rotto. Premi «Scollega progetto» qui sotto e ricollegati con indirizzo e chiave: i dati di questo computer restano dove sono." : "La chiave giusta sta su Supabase, in Settings › API Keys, nella parte «Legacy anon, service_role API keys». Premi «Scollega progetto» qui sotto e rimettila: i dati di questo computer restano dove sono."));
+    }, f.ok ? "La chiave va bene, quindi è l’accesso salvato in questo computer a essersi impuntato: può succedere che restino in memoria i pezzi di un accesso vecchio, e che «Esci» non li porti via. Il pulsante qui sotto li butta e fa ripartire l’app: i dati di questo computer restano dove sono, poi ti richiede la password." : "La chiave giusta sta su Supabase, in Settings › API Keys, nella parte «Legacy anon, service_role API keys». Premi «Scollega progetto» qui sotto e rimettila: i dati di questo computer restano dove sono."), f.ok && onPulisciAccesso && /*#__PURE__*/React.createElement("button", {
+      className: "btn sm primary",
+      style: {
+        marginTop: 8
+      },
+      onClick: () => {
+        if (confirm('Butto via l’accesso salvato in questo computer e faccio ripartire l’app. I dati restano dove sono; dopo dovrai rientrare con la password. Procedo?')) onPulisciAccesso();
+      }
+    }, "Ripulisci l’accesso di questo dispositivo"));
   })(), /*#__PURE__*/React.createElement("div", {
     className: "tiny muted",
     style: {
