@@ -655,7 +655,7 @@ table.rep.roster td.cert-warn{background:#fef3c7;}
 .wk-col.ph{color:var(--line-2);}
 .wk-col .col-hide{top:1px;right:1px;}
 .wk-col:hover .col-hide{opacity:.65;}
-.wk-time{background:var(--surface-2);position:sticky;left:0;z-index:2;display:flex;align-items:center;justify-content:flex-end;padding:0 6px;font-size:9px;color:var(--muted);font-family:'IBM Plex Mono',monospace;}
+.wk-time{background:var(--surface-2);position:sticky;left:0;z-index:2;box-shadow:1px 0 0 var(--line);display:flex;align-items:center;justify-content:flex-end;padding:0 6px;font-size:9px;color:var(--muted);font-family:'IBM Plex Mono',monospace;}
 .wk-time.hour{color:var(--ink-soft);font-weight:600;}
 /* ---- le caselle della griglia ----
    Una fila di mezz'ore con la stessa attività si vede come un blocco solo:
@@ -667,7 +667,7 @@ table.rep.roster td.cert-warn{background:#fef3c7;}
 .wk-slot.filled:not(.bstart){margin-top:-1px;}
 .wk-slot.filled.hour{box-shadow:none;}
 .wk-slot.filled:not(.bstart){box-shadow:none;}
-.wk-slot.filled.bstart{border-top-left-radius:8px;border-top-right-radius:8px;box-shadow:0 -1px 0 rgba(16,20,30,.06);z-index:3;}
+.wk-slot.filled.bstart{border-top-left-radius:8px;border-top-right-radius:8px;box-shadow:0 -1px 0 rgba(16,20,30,.06);z-index:1;}
 .wk-slot.filled.bend{border-bottom-left-radius:8px;border-bottom-right-radius:8px;box-shadow:0 2px 4px rgba(16,20,30,.16);}
 .wk-slot.filled.bstart.bend{box-shadow:0 2px 4px rgba(16,20,30,.16);}
 .wk.painting .wk-slot{touch-action:none;}
@@ -1283,7 +1283,7 @@ function pushBackup(dataObj) {
 }
 /* numero di versione: compare accanto al titolo, serve a capire al volo se il
    file aperto e' quello aggiornato */
-const VERSIONE = 'v5.1';
+const VERSIONE = 'v5.3';
 const DEVICE_NAME_KEY = 'palestra_turni_device_name';
 const ME_KEY = 'palestra_turni_me'; // collaboratore di questo dispositivo, per la vista "i miei turni"
 const SOLOMIE_KEY = 'palestra_turni_solo_mie'; // interruttore fra i propri turni e tutti
@@ -1896,6 +1896,25 @@ function mergeStates(base, mine, theirs) {
   };
 }
 const CLOUD_CFG_KEY = 'palestra_cloud_cfg';
+/* Che forma ha la chiave salvata su QUESTO dispositivo. La chiave «anon»
+   vecchia e' un token in tre pezzi separati da punti e comincia con eyJ; le
+   chiavi nuove di Supabase (sb_publishable_…) sono una stringa sola, senza
+   punti, e il database le rifiuta dicendo «Expected 3 parts in JWT; got 1».
+   Serve a capire al volo perche' un solo computer non si collega. */
+function formaChiave(k) {
+  const s = String(k || '').trim();
+  if (!s) return { tipo: 'manca', ok: false, lung: 0, inizio: '', dice: 'Su questo dispositivo non c’è nessuna chiave salvata.' };
+  if (s.indexOf('sb_secret_') === 0)
+    return { tipo: 'segreta', ok: false, grave: true, lung: s.length, inizio: s.slice(0, 14),
+      dice: 'ATTENZIONE: questa è una chiave SEGRETA del server, non deve stare nell’app. Una chiave segreta salta tutte le regole di protezione del database. Toglila subito da qui e falla rigenerare su Supabase, perché è rimasta scritta su questo computer.' };
+  if (s.indexOf('sb_publishable_') === 0)
+    return { tipo: 'nuova', ok: false, lung: s.length, inizio: s.slice(0, 18),
+      dice: 'È una chiave pubblica del formato nuovo di Supabase. L’app per ora vuole la chiave «anon» vecchia: quella lunghissima che comincia con eyJ.' };
+  if (s.split('.').length === 3 && s.indexOf('eyJ') === 0)
+    return { tipo: 'vecchia', ok: true, lung: s.length, inizio: s.slice(0, 8), dice: '' };
+  return { tipo: 'strana', ok: false, lung: s.length, inizio: s.slice(0, 10),
+    dice: 'Non sembra né la chiave «anon» vecchia né una chiave nuova: può darsi che sia stata incollata a metà.' };
+}
 /* ============================ Statistiche generali ============================
    Somma tutte le sedi: ore e costi per collaboratore e per attivita', con il
    confronto fra le sedi, e il riepilogo di quanto spetta a ognuno nel mese
@@ -23168,6 +23187,9 @@ function TrackingPanel({
      senza i permessi per cambiare le ore della tracciatura */
   const sonoTracciatore = !!me && (collabs || []).some(c => c.id === me);
   const puoBlocchi = canEdit || sonoTracciatore;
+  /* il settore di una giornata lo cambia chi ha i permessi, ma anche chi
+     quel giorno traccia: e' lui che sa cosa ha davvero tracciato */
+  const puoSettore = r => canEdit || !!me && (r.collabIds || []).includes(me);
   const sectors = data.sectors || [];
   const trackings = data.trackings || [];
   const sectorKind = id => {
@@ -23496,6 +23518,55 @@ function TrackingPanel({
      settore (il giro resta com'era) oppure farlo slittare: il settore non fatto
      passa al posto successivo e tutti gli altri scalano di uno, cosi' nel giro
      non salta niente e l'ultimo settore finisce nel ciclo dopo. */
+  /* ---- cambiare il settore di una giornata ----
+     Lo puo' fare anche chi traccia quel giorno, senza permessi. Si sceglie se
+     cambiare solo quella giornata o se far ripartire il giro da li': in quel
+     caso tutte le giornate dopo scalano dello stesso passo. */
+  const [cambioSettore, setCambioSettore] = useState(null); // {tid, rid, nuovo}
+  const cambiaSettore = (tid, rid, nuovo, aCatena) => {
+    upd(nd => {
+      const righe = x => Array.isArray(x.rows) ? x.rows : [];
+      const t = (nd.trackings || []).find(x => x.id === tid);
+      if (!t) return;
+      const r = righe(t).find(x => x.id === rid);
+      if (!r) return;
+      const vecchio = r.sectorId;
+      const kindDi = id => {
+        const sx = (nd.sectors || []).find(y => y.id === id);
+        return sx ? sx.kind : null;
+      };
+      const kind = kindDi(vecchio);
+      const giro = (nd.sectors || []).filter(x => x.kind === kind);
+      const i0 = giro.findIndex(x => x.id === vecchio);
+      const i1 = giro.findIndex(x => x.id === nuovo);
+      const passo = i0 < 0 || i1 < 0 || !giro.length ? 0 : (i1 - i0 + giro.length) % giro.length;
+      nd.trackings = (nd.trackings || []).map(x => {
+        if (x.id === tid) return {
+          ...x,
+          rows: righe(x).map(y => y.id === rid ? {
+            ...y,
+            sectorId: nuovo
+          } : y)
+        };
+        if (!aCatena || !passo || x.date <= t.date) return x;
+        const stessoGiro = t.cycleId ? x.cycleId === t.cycleId : !x.cycleId && righe(x).some(y => kindDi(y.sectorId) === kind);
+        if (!stessoGiro) return x;
+        return {
+          ...x,
+          rows: righe(x).map(y => {
+            const k = kindDi(y.sectorId);
+            const g = (nd.sectors || []).filter(z => z.kind === k);
+            const i = g.findIndex(z => z.id === y.sectorId);
+            return i < 0 || !g.length ? y : {
+              ...y,
+              sectorId: g[(i + passo) % g.length].id
+            };
+          })
+        };
+      });
+    });
+    setCambioSettore(null);
+  };
   const [togliRiga, setTogliRiga] = useState(null); // {tid, rid}
   const rimuoviRiga = (tid, rid, slitta) => {
     upd(nd => {
@@ -24097,6 +24168,57 @@ function TrackingPanel({
   })).sort((a, b) => b.h - a.h);
   const totInternC = statRows.reduce((n, r) => n + r.c, 0);
 
+  /* finestra: cosa fare quando si cambia il settore di una giornata */
+  const sceltaCambio = (() => {
+    if (!cambioSettore) return null;
+    const t = trackings.find(x => x.id === cambioSettore.tid);
+    const r = t && rowsOf(t).find(x => x.id === cambioSettore.rid);
+    if (!t || !r) return null;
+    const dopo = sameKind(t).filter(x => x.date > t.date).length;
+    return /*#__PURE__*/React.createElement(Modal, {
+      title: "Cambiare il settore della giornata",
+      maxW: 560,
+      onClose: () => setCambioSettore(null)
+    }, /*#__PURE__*/React.createElement("div", {
+      className: "tiny muted",
+      style: {
+        marginBottom: 10
+      }
+    }, "Giornata del ", /*#__PURE__*/React.createElement("b", null, parseISO(t.date).toLocaleDateString('it-IT', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long'
+    })), ": al posto di ", /*#__PURE__*/React.createElement("b", null, sectorName(r.sectorId)), " metto ", /*#__PURE__*/React.createElement("b", null, sectorName(cambioSettore.nuovo)), ". Cosa ne faccio del giro dei settori?"), /*#__PURE__*/React.createElement("div", {
+      className: "cyc-step"
+    }, "Solo questa giornata"), /*#__PURE__*/React.createElement("div", {
+      className: "tiny muted",
+      style: {
+        marginBottom: 6
+      }
+    }, "Cambia solo qui. Le giornate successive restano con i settori che hanno gi\u00e0."), /*#__PURE__*/React.createElement("button", {
+      className: "btn sm",
+      onClick: () => cambiaSettore(cambioSettore.tid, cambioSettore.rid, cambioSettore.nuovo, false)
+    }, "Cambia solo oggi"), /*#__PURE__*/React.createElement("div", {
+      className: "cyc-step",
+      style: {
+        marginTop: 14
+      }
+    }, "Fai ripartire il giro da qui"), /*#__PURE__*/React.createElement("div", {
+      className: "tiny muted",
+      style: {
+        marginBottom: 6
+      }
+    }, "Da questa giornata in avanti il giro riparte dal settore che hai scelto: tutte le giornate dopo scalano allo stesso modo", dopo ? ' (' + dopo + (dopo === 1 ? ' giornata' : ' giornate') + ' da qui in avanti)' : '', "."), /*#__PURE__*/React.createElement("button", {
+      className: "btn sm primary",
+      disabled: !dopo,
+      onClick: () => cambiaSettore(cambioSettore.tid, cambioSettore.rid, cambioSettore.nuovo, true)
+    }, "Fai ripartire il giro"), !dopo && /*#__PURE__*/React.createElement("div", {
+      className: "tiny muted",
+      style: {
+        marginTop: 6
+      }
+    }, "Dopo questa non c\u2019\u00e8 nessun\u2019altra giornata da spostare."));
+  })();
   /* finestra: cosa fare del settore tolto da una giornata */
   const scelta = (() => {
     if (!togliRiga) return null;
@@ -24144,7 +24266,7 @@ function TrackingPanel({
   })();
   return /*#__PURE__*/React.createElement("div", {
     className: "panel"
-  }, scelta, /*#__PURE__*/React.createElement("div", {
+  }, scelta, sceltaCambio, /*#__PURE__*/React.createElement("div", {
     className: "panel-head"
   }, /*#__PURE__*/React.createElement("div", {
     className: "panel-title"
@@ -24169,7 +24291,12 @@ function TrackingPanel({
     className: "btn sm",
     onClick: () => setSitoOpen(true),
     title: "Manda al sito i settori tracciati nella settimana, con blocchi e foto"
-  }, "Manda al sito"), null)), sitoOpen && /*#__PURE__*/React.createElement(SitoModal, {
+  }, "Manda al sito"), !canEdit && sonoTracciatore && /*#__PURE__*/React.createElement("span", {
+    className: "pill",
+    title: "Senza password puoi comunque scrivere blocchi e foto, e cambiare il settore delle giornate che tracci tu"
+  }, "Le tue giornate le puoi cambiare"), !canEdit && !sonoTracciatore && /*#__PURE__*/React.createElement("span", {
+    className: "pill"
+  }, "Sola lettura"))), sitoOpen && /*#__PURE__*/React.createElement(SitoModal, {
     data: data,
     trackings: trackings,
     sectors: sectors,
@@ -24889,16 +25016,21 @@ function TrackingPanel({
       style: {
         display: 'block'
       }
-    }, fmtH(hoursOf(r))))), /*#__PURE__*/React.createElement("td", null, canEdit ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("select", {
+    }, fmtH(hoursOf(r))))), /*#__PURE__*/React.createElement("td", null, puoSettore(r) ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("select", {
       className: "we-sel",
       value: r.sectorId,
-      onChange: e => setTrackRow(t.id, r.id, {
-        sectorId: e.target.value
-      })
+      title: canEdit ? '' : 'Tracci tu questa giornata: puoi cambiare il settore',
+      onChange: e => {
+        if (e.target.value && e.target.value !== r.sectorId) setCambioSettore({
+          tid: t.id,
+          rid: r.id,
+          nuovo: e.target.value
+        });
+      }
     }, sectors.filter(s => !filterKind || s.kind === filterKind || s.id === r.sectorId).map(s => /*#__PURE__*/React.createElement("option", {
       key: s.id,
       value: s.id
-    }, s.name))), rws.length > 1 && /*#__PURE__*/React.createElement("button", {
+    }, s.name))), canEdit && rws.length > 1 && /*#__PURE__*/React.createElement("button", {
       className: "iconbtn del",
       style: {
         marginLeft: 4
@@ -27405,7 +27537,37 @@ function AccountModal({
     }
   }, "Connesso · ", session.user.email), /*#__PURE__*/React.createElement("div", {
     className: "tiny muted"
-  }, status === 'saving' ? 'Salvataggio in corso…' : status === 'online' ? 'Sincronizzato' : status === 'error' ? 'Errore: ' + (err || '') : 'In connessione…'))), /*#__PURE__*/React.createElement("div", {
+  }, status === 'saving' ? 'Salvataggio in corso…' : status === 'online' ? 'Sincronizzato' : status === 'error' ? 'Errore: ' + (err || '') : 'In connessione…'))), status === 'error' && (() => {
+    const f = formaChiave(cfg && cfg.key);
+    const comeSta = f.tipo === 'manca' ? 'manca' : f.tipo === 'vecchia' ? 'quella giusta (anon, eyJ…)' : f.tipo === 'segreta' ? 'una chiave SEGRETA del server (' + f.inizio + '…)' : f.tipo === 'nuova' ? 'formato nuovo (' + f.inizio + '…)' : 'non riconosciuta (' + f.inizio + '…)';
+    return /*#__PURE__*/React.createElement("div", {
+      className: "warn-box",
+      style: {
+        marginTop: 10,
+        borderColor: f.grave ? '#DC2626' : undefined
+      }
+    }, /*#__PURE__*/React.createElement("div", {
+      style: {
+        fontWeight: 600,
+        color: f.grave ? '#DC2626' : undefined
+      }
+    }, f.grave ? "Chiave sbagliata, e va tolta subito" : "Cosa c’è che non va"), /*#__PURE__*/React.createElement("div", {
+      className: "tiny",
+      style: {
+        marginTop: 4
+      }
+    }, "Chiave di questo dispositivo: ", comeSta, f.lung ? ' · ' + f.lung + ' caratteri' : ''), f.dice && /*#__PURE__*/React.createElement("div", {
+      className: "tiny",
+      style: {
+        marginTop: 4
+      }
+    }, f.dice), /*#__PURE__*/React.createElement("div", {
+      className: "tiny",
+      style: {
+        marginTop: 4
+      }
+    }, f.ok ? "La chiave va bene, quindi è l’accesso di questo dispositivo a essersi rotto. Premi «Scollega progetto» qui sotto e ricollegati con indirizzo e chiave: i dati di questo computer restano dove sono." : "La chiave giusta sta su Supabase, in Settings › API Keys, nella parte «Legacy anon, service_role API keys». Premi «Scollega progetto» qui sotto e rimettila: i dati di questo computer restano dove sono."));
+  })(), /*#__PURE__*/React.createElement("div", {
     className: "tiny muted",
     style: {
       margin: '10px 0'
